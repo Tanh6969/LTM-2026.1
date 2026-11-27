@@ -16,7 +16,8 @@
 enum { MSG_HEALTH = 0x0001, MSG_REGISTER = 0x0101, MSG_LOGIN = 0x0102,
        MSG_LOGOUT = 0x0103, MSG_RESUME = 0x0105, MSG_PROFILE = 0x0106,
        MSG_UPDATE = 0x0107, MSG_PASSWORD = 0x0108, MSG_SEARCH = 0x0201,
-       MSG_FLIGHT_GET = 0x0202, MSG_FLIGHT_LIST = 0x0203, MSG_AIRPORTS = 0x0204 };
+       MSG_FLIGHT_GET = 0x0202, MSG_FLIGHT_LIST = 0x0203, MSG_AIRPORTS = 0x0204,
+       MSG_COMPARE = 0x0205 };
 
 typedef struct App App;
 typedef struct Task Task;
@@ -31,12 +32,15 @@ struct App {
     guint hero_index;
     GtkWidget *login_email, *login_password;
     GtkWidget *reg_first, *reg_last, *reg_email, *reg_password, *reg_phone;
-    GtkWidget *from, *to, *date, *adults, *children, *infants, *flight_class;
+    GtkWidget *from, *to, *date, *return_date, *adults, *children, *infants, *flight_class;
+    GtkWidget *result_sort, *result_airlines, *result_min_price, *result_max_price;
+    GtkWidget *result_time, *result_summary, *compare_result;
     GtkWidget *profile_first, *profile_last, *profile_phone, *profile_birth;
     GtkWidget *profile_gender, *profile_id, *profile_address;
     GtkWidget *password_old, *password_new;
     GtkWidget *airport_from_list, *airport_to_list;
     GtkWidget *airport_from_empty, *airport_to_empty;
+    GHashTable *airport_codes;
     char *session_id;
 
     /* Selected flight for booking flow */
@@ -468,7 +472,6 @@ static void free_flight_select_data(gpointer data, GClosure *closure) {
 }
 
 static void on_select_flight_clicked(GtkButton *btn, gpointer user_data);
-static void populate_mock_flights(App *app);
 static void ui_nav_to_flights(GtkButton *btn, gpointer data);
 static void ui_nav_to_seats(GtkButton *btn, gpointer data);
 static void ui_nav_to_booking(GtkButton *btn, gpointer data);
@@ -476,11 +479,44 @@ static GtkWidget *ui_seats_page(App *app);
 static GtkWidget *ui_booking_page(App *app);
 static GtkWidget *ui_payment_page(App *app);
 static GtkWidget *ui_confirm_page(App *app);
+static GtkWidget *ui_label(const char *text, const char *css_class);
+
+static gboolean result_filter(GtkListBoxRow *row, gpointer data) {
+    App *app=data;
+    gint64 price=GPOINTER_TO_INT(g_object_get_data(G_OBJECT(row),"price-thousands"))*1000;
+    int min=gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(app->result_min_price))*1000;
+    int max=gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(app->result_max_price))*1000;
+    const char *airline=g_object_get_data(G_OBJECT(row),"airline");
+    gboolean airline_ok=FALSE;
+    for(GtkWidget *child=gtk_widget_get_first_child(app->result_airlines);child;child=gtk_widget_get_next_sibling(child)){
+        const char *name=g_object_get_data(G_OBJECT(child),"airline");
+        if(g_strcmp0(name,airline)==0 && gtk_check_button_get_active(GTK_CHECK_BUTTON(child)))airline_ok=TRUE;
+    }
+    int hour=GPOINTER_TO_INT(g_object_get_data(G_OBJECT(row),"departure-hour"));
+    const char *period=gtk_combo_box_get_active_id(GTK_COMBO_BOX(app->result_time));
+    return price>=min && price<=max && airline_ok &&
+        (!period||!strcmp(period,"all")||(!strcmp(period,"morning")&&hour<12)||
+         (!strcmp(period,"afternoon")&&hour>=12&&hour<18)||(!strcmp(period,"evening")&&hour>=18));
+}
+
+static gint result_sort(GtkListBoxRow *a,GtkListBoxRow *b,gpointer data) {
+    App *app=data;
+    int mode=gtk_combo_box_get_active(GTK_COMBO_BOX(app->result_sort));
+    gint64 av=0,bv=0;
+    if(mode==0){av=GPOINTER_TO_INT(g_object_get_data(G_OBJECT(a),"price-thousands"));bv=GPOINTER_TO_INT(g_object_get_data(G_OBJECT(b),"price-thousands"));}
+    else if(mode==1){av=GPOINTER_TO_INT(g_object_get_data(G_OBJECT(a),"duration"));bv=GPOINTER_TO_INT(g_object_get_data(G_OBJECT(b),"duration"));}
+    else {av=GPOINTER_TO_INT(g_object_get_data(G_OBJECT(a),"departure-minute"));bv=GPOINTER_TO_INT(g_object_get_data(G_OBJECT(b),"departure-minute"));if(mode==3){av=-av;bv=-bv;}}
+    return (av>bv)-(av<bv);
+}
+
+static void results_changed(GtkWidget *widget,gpointer data){(void)widget;App *app=data;gtk_list_box_invalidate_filter(GTK_LIST_BOX(app->results));gtk_list_box_invalidate_sort(GTK_LIST_BOX(app->results));}
 
 static void add_flight_row(App *app, const char *id, const char *number,
                            const char *airline, const char *from, const char *to,
-                           const char *time, gint64 price) {
+                           const char *time, gint64 price, int duration, int departure_minute,
+                           const char *badge) {
     GtkWidget *row = gtk_list_box_row_new();
+    gtk_list_box_row_set_selectable(GTK_LIST_BOX_ROW(row),FALSE);
     GtkWidget *layout = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 24);
     GtkWidget *info = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
     gtk_widget_set_hexpand(info, TRUE);
@@ -502,13 +538,17 @@ static void add_flight_row(App *app, const char *id, const char *number,
     gtk_widget_add_css_class(departure, "muted");
     gtk_box_append(GTK_BOX(info), departure);
 
+    if(duration>0){char *d=g_strdup_printf("Thời lượng: %d giờ %d phút%s%s",duration/60,duration%60,badge?"  ·  ":"",badge?badge:"");gtk_box_append(GTK_BOX(info),gtk_label_new(d));g_free(d);}
+
     gtk_box_append(GTK_BOX(layout), info);
 
-    char *price_text = g_strdup_printf("Từ %" G_GINT64_FORMAT " đ", price);
+    char *price_text = g_strdup_printf("Tổng %" G_GINT64_FORMAT " đ", price);
     GtkWidget *price_label = gtk_label_new(price_text);
     gtk_widget_add_css_class(price_label, "flight-price");
     gtk_widget_set_valign(price_label, GTK_ALIGN_CENTER);
     gtk_box_append(GTK_BOX(layout), price_label);
+
+    if(g_ascii_isdigit(id[0])){GtkWidget *check=gtk_check_button_new_with_label("So sánh");g_object_set_data(G_OBJECT(row),"compare-check",check);gtk_box_append(GTK_BOX(layout),check);}
 
     FlightSelectData *sel_data = g_new0(FlightSelectData, 1);
     sel_data->app = app;
@@ -530,32 +570,16 @@ static void add_flight_row(App *app, const char *id, const char *number,
 
     gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(row), layout);
     g_object_set_data_full(G_OBJECT(row), "flight-id", g_strdup(id), g_free);
+    g_object_set_data_full(G_OBJECT(row),"airline",g_strdup(airline),g_free);
+    g_object_set_data(G_OBJECT(row),"price-thousands",GINT_TO_POINTER((int)(price/1000)));
+    g_object_set_data(G_OBJECT(row),"duration",GINT_TO_POINTER(duration));
+    g_object_set_data(G_OBJECT(row),"departure-minute",GINT_TO_POINTER(departure_minute));
+    g_object_set_data(G_OBJECT(row),"departure-hour",GINT_TO_POINTER(departure_minute/60));
     gtk_list_box_append(GTK_LIST_BOX(app->results), row);
 
     g_free(heading);
     g_free(route);
     g_free(price_text);
-}
-
-static void populate_mock_flights(App *app) {
-    const char *from_text = gtk_editable_get_text(GTK_EDITABLE(app->from));
-    const char *to_text = gtk_editable_get_text(GTK_EDITABLE(app->to));
-    const char *dep = (*from_text) ? from_text : "Hà Nội (HAN)";
-    const char *arr = (*to_text) ? to_text : "TP. Hồ Chí Minh (SGN)";
-    const char *flight_date = gtk_editable_get_text(GTK_EDITABLE(app->date));
-    const char *dstr = (*flight_date) ? flight_date : "2026-11-21";
-
-    char *time1 = g_strdup_printf("%s · 08:30 - 10:45 (Bay thẳng 2h 15m)", dstr);
-    char *time2 = g_strdup_printf("%s · 14:15 - 16:25 (Bay thẳng 2h 10m)", dstr);
-    char *time3 = g_strdup_printf("%s · 19:40 - 21:50 (Bay thẳng 2h 10m)", dstr);
-    char *time4 = g_strdup_printf("%s · 22:00 - 00:10 (Bay thẳng 2h 10m)", dstr);
-
-    add_flight_row(app, "fl-1", "VN 267", "Vietnam Airlines", dep, arr, time4, 2955000);
-    add_flight_row(app, "fl-2", "QH 212", "Bamboo Airways", dep, arr, time1, 2750000);
-    add_flight_row(app, "fl-3", "VJ 151", "Vietjet Air", dep, arr, time2, 2190000);
-    add_flight_row(app, "fl-4", "VN 6025", "Pacific Airlines", dep, arr, time3, 2340000);
-
-    g_free(time1); g_free(time2); g_free(time3); g_free(time4);
 }
 
 static void selected_flight(GtkListBox *list, GtkListBoxRow *row, gpointer data) {
@@ -576,8 +600,9 @@ static void selected_flight(GtkListBox *list, GtkListBoxRow *row, gpointer data)
 
 static void show_flights(App *app, const NetReply *reply) {
     if (reply->error || reply->status) {
-        /* When server has error or offline, fallback flights are already populated */
-        set_status(app, "Đã tải danh sách các chuyến bay khả dụng.");
+        char *message=response_error(reply);
+        set_inline_error(app->flight_error,message);
+        set_status(app,message);g_free(message);
         return;
     }
     set_inline_error(app->flight_error, NULL);
@@ -586,13 +611,24 @@ static void show_flights(App *app, const NetReply *reply) {
     JsonNode *data = obj && json_object_has_member(obj, "data")
         ? json_object_get_member(obj, "data") : NULL;
     JsonArray *items = data && JSON_NODE_HOLDS_ARRAY(data) ? json_node_get_array(data) : NULL;
-    if (!items || json_array_get_length(items) == 0) {
+    if (!items) {
         if (parser) g_object_unref(parser);
-        set_status(app, "Đã tải danh sách các chuyến bay khả dụng.");
+        set_inline_error(app->flight_error,"Dữ liệu chuyến bay không hợp lệ.");
         return;
     }
     clear_results(app);
     guint count = json_array_get_length(items);
+    gint64 cheapest=G_MAXINT64;int fastest=G_MAXINT;guint best=0;double best_score=G_MAXDOUBLE;
+    for(guint i=0;i<count;i++){
+        JsonObject *f=json_array_get_object_element(items,i);
+        gint64 p=json_object_get_int_member(f,"totalPrice");int d=json_object_get_int_member(f,"durationMinutes");
+        if(p<cheapest)cheapest=p;if(d<fastest)fastest=d;
+        double score=(double)p/1000000.0+(double)d/120.0;
+        if(score<best_score){best_score=score;best=i;}
+    }
+    GHashTable *airline_min=g_hash_table_new_full(g_str_hash,g_str_equal,g_free,NULL);
+    GtkWidget *old;
+    while((old=gtk_widget_get_first_child(app->result_airlines)))gtk_box_remove(GTK_BOX(app->result_airlines),old);
     for (guint i = 0; i < count; i++) {
         JsonObject *flight = json_array_get_object_element(items, i);
         if (!flight) continue;
@@ -602,12 +638,82 @@ static void show_flights(App *app, const NetReply *reply) {
         const char *from = json_string(flight, "departureCity");
         const char *to = json_string(flight, "arrivalCity");
         const char *time = json_string(flight, "departureTime");
-        gint64 price = json_object_has_member(flight, "basePrice")
-            ? json_object_get_int_member(flight, "basePrice") : 0;
-        add_flight_row(app, id, number, airline, from, to, time, price);
+        const char *arrival=json_string(flight,"arrivalTime");
+        gint64 price=json_object_get_int_member(flight,"totalPrice");
+        int duration=json_object_get_int_member(flight,"durationMinutes");
+        GDateTime *dt=g_date_time_new_from_iso8601(time,NULL),*at=g_date_time_new_from_iso8601(arrival,NULL);
+        GTimeZone *zone=g_time_zone_new_offset(7*3600);
+        GDateTime *local=dt?g_date_time_to_timezone(dt,zone):NULL;
+        GDateTime *local_arr=at?g_date_time_to_timezone(at,zone):NULL;
+        char *departure=local?g_date_time_format(local,"%d/%m %H:%M"):g_strdup(time);
+        char *end=local_arr?g_date_time_format(local_arr,"%H:%M"):g_strdup(arrival);
+        char *times=g_strdup_printf("%s → %s",departure,end);
+        int minute=local?g_date_time_get_hour(local)*60+g_date_time_get_minute(local):0;
+        char *badge=g_strdup_printf("%s%s%s%s%s",price==cheapest?"Rẻ nhất ":"",duration==fastest?"Nhanh nhất ":"",i==best?"Tốt nhất":"","","");
+        add_flight_row(app,id,number,airline,from,to,times,price,duration,minute,badge);
+        gpointer previous=g_hash_table_lookup(airline_min,airline);
+        if(!previous){GtkWidget *check=gtk_check_button_new_with_label(airline);gtk_check_button_set_active(GTK_CHECK_BUTTON(check),TRUE);g_object_set_data_full(G_OBJECT(check),"airline",g_strdup(airline),g_free);g_signal_connect(check,"toggled",G_CALLBACK(results_changed),app);gtk_box_append(GTK_BOX(app->result_airlines),check);g_hash_table_insert(airline_min,g_strdup(airline),GINT_TO_POINTER((int)(price/1000)));}
+        else if((int)(price/1000)<GPOINTER_TO_INT(previous))g_hash_table_replace(airline_min,g_strdup(airline),GINT_TO_POINTER((int)(price/1000)));
+        g_free(departure);g_free(end);g_free(times);g_free(badge);
+        if(local)g_date_time_unref(local);if(local_arr)g_date_time_unref(local_arr);if(dt)g_date_time_unref(dt);if(at)g_date_time_unref(at);g_time_zone_unref(zone);
     }
+    GString *summary=g_string_new("Giá thấp nhất theo hãng: ");
+    GHashTableIter iter;gpointer key,value;g_hash_table_iter_init(&iter,airline_min);
+    while(g_hash_table_iter_next(&iter,&key,&value)){if(summary->len>strlen("Giá thấp nhất theo hãng: "))g_string_append(summary,"  |  ");g_string_append_printf(summary,"%s %d.000 đ",(char*)key,GPOINTER_TO_INT(value));}
+    gtk_label_set_text(GTK_LABEL(app->result_summary),summary->str);
+    g_string_free(summary,TRUE);g_hash_table_destroy(airline_min);
+    gtk_list_box_invalidate_filter(GTK_LIST_BOX(app->results));gtk_list_box_invalidate_sort(GTK_LIST_BOX(app->results));
     set_status(app, count ? "Đã cập nhật chuyến bay từ server." : "Không có chuyến bay từ server.");
     if (parser) g_object_unref(parser);
+}
+
+static void show_compare(App *app,const NetReply *reply){
+    GtkWidget *child;
+    while((child=gtk_widget_get_first_child(app->compare_result)))gtk_box_remove(GTK_BOX(app->compare_result),child);
+    if(reply->error||reply->status){char *m=response_error(reply);gtk_box_append(GTK_BOX(app->compare_result),ui_label(m,"form-error"));g_free(m);return;}
+    JsonParser *parser=NULL;JsonObject *obj=parse_object(reply->body,&parser);
+    JsonNode *node=obj?json_object_get_member(obj,"data"):NULL;
+    JsonArray *items=node&&JSON_NODE_HOLDS_ARRAY(node)?json_node_get_array(node):NULL;
+    gtk_box_append(GTK_BOX(app->compare_result),ui_label("SO SÁNH CHUYẾN BAY","compare-title"));
+    GtkWidget *cards=gtk_box_new(GTK_ORIENTATION_HORIZONTAL,12);
+    gtk_box_append(GTK_BOX(app->compare_result),cards);
+    if(items)for(guint i=0;i<json_array_get_length(items);i++){
+        JsonObject *f=json_array_get_object_element(items,i);
+        GtkWidget *card=gtk_box_new(GTK_ORIENTATION_VERTICAL,7);
+        gtk_widget_add_css_class(card,"compare-card");gtk_widget_set_hexpand(card,TRUE);
+        gtk_box_append(GTK_BOX(cards),card);
+        gtk_box_append(GTK_BOX(card),ui_label(json_string(f,"airline"),"compare-airline"));
+        const char *dep=json_string(f,"departureTime"),*arr=json_string(f,"arrivalTime");
+        char *line=g_strdup_printf("%.5s  →  %.5s",strlen(dep)>=16?dep+11:dep,strlen(arr)>=16?arr+11:arr);
+        gtk_box_append(GTK_BOX(card),ui_label(line,"compare-route"));g_free(line);
+        line=g_strdup_printf("Bay %d giờ %d phút",(int)json_object_get_int_member(f,"durationMinutes")/60,(int)json_object_get_int_member(f,"durationMinutes")%60);
+        gtk_box_append(GTK_BOX(card),ui_label(line,"muted"));g_free(line);
+        gtk_box_append(GTK_BOX(card),gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
+        const char *names[]={"Phổ thông","Thương gia","Hạng nhất"};
+        const char *keys[]={"economyPrice","businessPrice","firstPrice"};
+        for(int j=0;j<3;j++){line=g_strdup_printf("%s: %" G_GINT64_FORMAT " đ",names[j],json_object_get_int_member(f,keys[j]));gtk_box_append(GTK_BOX(card),ui_label(line,j==0?"compare-price":"compare-value"));g_free(line);}
+        gtk_box_append(GTK_BOX(card),gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
+        line=g_strdup_printf("Hành lý ký gửi: %" G_GINT64_FORMAT " kg",json_object_get_int_member(f,"checkedBaggageKg"));
+        gtk_box_append(GTK_BOX(card),ui_label(line,"compare-value"));g_free(line);
+        line=g_strdup_printf("Phí đổi: %" G_GINT64_FORMAT " đ",json_object_get_int_member(f,"changeFee"));
+        gtk_box_append(GTK_BOX(card),ui_label(line,"compare-value"));g_free(line);
+        line=g_strdup_printf("Phí hủy: %" G_GINT64_FORMAT " đ",json_object_get_int_member(f,"cancelFee"));
+        gtk_box_append(GTK_BOX(card),ui_label(line,"compare-value"));g_free(line);
+    }
+    if(parser)g_object_unref(parser);
+}
+
+static void compare_clicked(GtkButton *button,gpointer data){
+    (void)button;App *app=data;JsonBuilder *b=object_builder();
+    add_string(b,"class",gtk_combo_box_get_active_id(GTK_COMBO_BOX(app->flight_class)));
+    json_builder_set_member_name(b,"flightIds");json_builder_begin_array(b);int count=0;
+    for(GtkWidget *row=gtk_widget_get_first_child(app->results);row;row=gtk_widget_get_next_sibling(row)){
+        GtkWidget *check=g_object_get_data(G_OBJECT(row),"compare-check");
+        if(check&&gtk_check_button_get_active(GTK_CHECK_BUTTON(check))){const char *id=g_object_get_data(G_OBJECT(row),"flight-id");json_builder_add_int_value(b,g_ascii_strtoll(id,NULL,10));count++;}
+    }
+    json_builder_end_array(b);json_builder_end_object(b);
+    if(count<2||count>4){set_inline_error(app->flight_error,"Chọn 2 đến 4 chuyến để so sánh.");g_object_unref(b);return;}
+    set_inline_error(app->flight_error,NULL);request(app,MSG_COMPARE,make_json(b),show_compare);
 }
 
 static void search_clicked(GtkButton *button, gpointer data) {
@@ -617,10 +723,8 @@ static void search_clicked(GtkButton *button, gpointer data) {
     const char *to = gtk_editable_get_text(GTK_EDITABLE(app->to));
     const char *date = gtk_editable_get_text(GTK_EDITABLE(app->date));
 
-    if (!*from || strcmp(from, "Ha Noi (Noi Bai)") == 0)
-        gtk_editable_set_text(GTK_EDITABLE(app->from), "Hà Nội (HAN)");
-    if (!*to || strcmp(to, "Ho Chi Minh City (Tan Son Nhat)") == 0)
-        gtk_editable_set_text(GTK_EDITABLE(app->to), "TP. Hồ Chí Minh (SGN)");
+    if (!*from)gtk_editable_set_text(GTK_EDITABLE(app->from),"Ha Noi (HAN)");
+    if (!*to)gtk_editable_set_text(GTK_EDITABLE(app->to),"Ho Chi Minh City (SGN)");
     if (!*date) {
         GDateTime *now = g_date_time_new_now_local();
         GDateTime *tom = g_date_time_add_days(now, 1);
@@ -635,19 +739,43 @@ static void search_clicked(GtkButton *button, gpointer data) {
     to = gtk_editable_get_text(GTK_EDITABLE(app->to));
     date = gtk_editable_get_text(GTK_EDITABLE(app->date));
 
+    const char *open_from=strrchr(from,'('),*open_to=strrchr(to,'(');
+    char *from_code=open_from&&strlen(open_from)==5?g_strndup(open_from+1,3):g_strdup(from);
+    char *to_code=open_to&&strlen(open_to)==5?g_strndup(open_to+1,3):g_strdup(to);
+    for(char *p=from_code;*p;p++)*p=g_ascii_toupper(*p);
+    for(char *p=to_code;*p;p++)*p=g_ascii_toupper(*p);
+    const char *field=NULL;
+    if(strlen(from_code)!=3||!g_ascii_isalpha(from_code[0])||!g_ascii_isalpha(from_code[1])||!g_ascii_isalpha(from_code[2])||
+       (app->airport_codes&&!g_hash_table_contains(app->airport_codes,from_code)))field="departureCity";
+    else if(strlen(to_code)!=3||!g_ascii_isalpha(to_code[0])||!g_ascii_isalpha(to_code[1])||!g_ascii_isalpha(to_code[2])||
+            !strcmp(from_code,to_code)||(app->airport_codes&&!g_hash_table_contains(app->airport_codes,to_code)))field="arrivalCity";
+    char *iso=g_strdup_printf("%sT00:00:00+07:00",date);
+    GDateTime *chosen=g_date_time_new_from_iso8601(iso,NULL);
+    GDateTime *now=g_date_time_new_now_local();
+    GDateTime *today=g_date_time_new_local(g_date_time_get_year(now),g_date_time_get_month(now),g_date_time_get_day_of_month(now),0,0,0);
+    GDateTime *limit=g_date_time_add_years(today,1);
+    if(!field&&(!chosen||g_date_time_compare(chosen,today)<0||g_date_time_compare(chosen,limit)>0))field="flightDate";
+    const char *return_text=gtk_editable_get_text(GTK_EDITABLE(app->return_date));
+    if(!field&&*return_text){
+        char *ret_iso=g_strdup_printf("%sT00:00:00+07:00",return_text);
+        GDateTime *ret=g_date_time_new_from_iso8601(ret_iso,NULL);
+        if(!ret||g_date_time_compare(ret,chosen)<0||g_date_time_compare(ret,limit)>0)field="returnDate";
+        if(ret)g_date_time_unref(ret);g_free(ret_iso);
+    }
+    if(!field&&gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(app->infants))>gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(app->adults)))field="infants";
+    if(!field&&gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(app->adults))+gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(app->children))>9)field="children";
+    if(field){char *message=g_strdup_printf("Dữ liệu không hợp lệ: %s",field);set_status(app,message);g_free(message);g_free(from_code);g_free(to_code);g_free(iso);if(chosen)g_date_time_unref(chosen);g_date_time_unref(now);g_date_time_unref(today);g_date_time_unref(limit);return;}
+    g_free(iso);g_date_time_unref(chosen);g_date_time_unref(now);g_date_time_unref(today);g_date_time_unref(limit);
+
     clear_results(app);
     show_page(app, "flights");
     set_status(app, "Đang hiển thị danh sách chuyến bay...");
 
-    /* Always populate flights right away so user sees results immediately */
-    populate_mock_flights(app);
-
     JsonBuilder *builder = object_builder();
-    char **from_parts = g_strsplit(from, " (", 2);
-    char **to_parts = g_strsplit(to, " (", 2);
-    add_string(builder, "departureCity", from_parts[0]);
-    add_string(builder, "arrivalCity", to_parts[0]);
+    add_string(builder, "departureCity", from_code);
+    add_string(builder, "arrivalCity", to_code);
     add_string(builder, "flightDate", date);
+    if(*return_text)add_string(builder,"returnDate",return_text);
     add_string(builder, "class", gtk_combo_box_get_active_id(GTK_COMBO_BOX(app->flight_class)));
     json_builder_set_member_name(builder, "adults");
     json_builder_add_int_value(builder, gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(app->adults)));
@@ -656,7 +784,7 @@ static void search_clicked(GtkButton *button, gpointer data) {
     json_builder_set_member_name(builder, "infants");
     json_builder_add_int_value(builder, gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(app->infants)));
     json_builder_end_object(builder);
-    g_strfreev(from_parts); g_strfreev(to_parts);
+    g_free(from_code);g_free(to_code);
     request(app, MSG_SEARCH, make_json(builder), show_flights);
 }
 
@@ -959,6 +1087,8 @@ static void show_airports(App *app, const NetReply *reply) {
     JsonNode *node=obj ? json_object_get_member(obj,"data") : NULL;
     if (!node || !JSON_NODE_HOLDS_ARRAY(node)) {if(parser)g_object_unref(parser);return;}
     JsonArray *items=json_node_get_array(node);
+    if(app->airport_codes)g_hash_table_destroy(app->airport_codes);
+    app->airport_codes=g_hash_table_new_full(g_str_hash,g_str_equal,g_free,NULL);
     GtkWidget *lists[]={app->airport_from_list,app->airport_to_list};
     GtkWidget *empties[]={app->airport_from_empty,app->airport_to_empty};
     for (guint j=0;j<2;j++) {
@@ -971,7 +1101,8 @@ static void show_airports(App *app, const NetReply *reply) {
         g_object_set_data(G_OBJECT(list),"empty_label",empties[j]);
         for (guint i=0;i<json_array_get_length(items);i++) {
             JsonObject *airport=json_array_get_object_element(items,i);
-            const char *city=json_string(airport,"city"),*code=json_string(airport,"airport");
+            const char *city=json_string(airport,"city"),*code=json_string(airport,"code");
+            g_hash_table_add(app->airport_codes,g_strdup(code));
             char *label=g_strdup_printf("%s (%s)",city,code);
             GtkWidget *item=ui_button(label,"airport-popover-item",G_CALLBACK(on_airport_chosen),g_object_get_data(G_OBJECT(list),"entry"));
             g_object_set_data_full(G_OBJECT(item),"airport_val",label,g_free);
@@ -1441,7 +1572,7 @@ static GtkWidget *ui_home(App *app) {
     GtkWidget *form = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     add_class(form, "search-form");
     gtk_box_append(GTK_BOX(search), form);
-    gtk_box_append(GTK_BOX(form), ui_airport_field(app, "Từ", "Ha Noi (Noi Bai)",
+    gtk_box_append(GTK_BOX(form), ui_airport_field(app, "Từ", "Ha Noi (HAN)",
         "/vn/ltm/flight/pin.svg", &app->from));
     GtkWidget *swap = gtk_button_new();
     add_class(swap, "swap-button");
@@ -1450,9 +1581,12 @@ static GtkWidget *ui_home(App *app) {
     gtk_widget_set_tooltip_text(swap, "Đổi điểm đi và điểm đến");
     g_signal_connect(swap, "clicked", G_CALLBACK(ui_swap_clicked), app);
     gtk_box_append(GTK_BOX(form), swap);
-    gtk_box_append(GTK_BOX(form), ui_airport_field(app, "Đến", "Ho Chi Minh City (Tan Son Nhat)",
+    gtk_box_append(GTK_BOX(form), ui_airport_field(app, "Đến", "Ho Chi Minh City (SGN)",
         "/vn/ltm/flight/pin.svg", &app->to));
     gtk_box_append(GTK_BOX(form), ui_date_field("Ngày đi", &app->date));
+    app->return_date=gtk_entry_new();
+    gtk_entry_set_placeholder_text(GTK_ENTRY(app->return_date),"Ngày về (tuỳ chọn): YYYY-MM-DD");
+    gtk_box_append(GTK_BOX(form),app->return_date);
     gtk_box_append(GTK_BOX(form), ui_search_submit(app));
     GtkWidget *filters = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
     gtk_widget_set_margin_start(filters, 20);
@@ -1649,13 +1783,13 @@ static GtkWidget *ui_content_page(const char *eyebrow, const char *title,
                                   const char *description, GtkWidget **body) {
     GtkWidget *page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
     add_class(page, "section");
-    gtk_box_append(GTK_BOX(page), ui_label(eyebrow, "section-kicker"));
-    gtk_box_append(GTK_BOX(page), ui_label(title, "section-title"));
-    gtk_box_append(GTK_BOX(page), ui_label(description, "muted"));
+    if (eyebrow && *eyebrow) gtk_box_append(GTK_BOX(page), ui_label(eyebrow, "section-kicker"));
+    if (title && *title) gtk_box_append(GTK_BOX(page), ui_label(title, "section-title"));
+    if (description && *description) gtk_box_append(GTK_BOX(page), ui_label(description, "muted"));
     *body = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
     add_class(*body, "content-card");
     gtk_widget_set_vexpand(*body, TRUE);
-    gtk_widget_set_margin_top(*body, 14);
+    gtk_widget_set_margin_top(*body, (eyebrow && *eyebrow) ? 14 : 0);
     gtk_box_append(GTK_BOX(page), *body);
     return page;
 }
@@ -2469,18 +2603,51 @@ static void activate(GtkApplication *gtk_app, gpointer data) {
     gtk_stack_add_named(GTK_STACK(app->stack), ui_auth(app, TRUE), "signup");
 
     GtkWidget *body = NULL;
-    GtkWidget *flights = ui_content_page("DANH SÁCH CHUYẾN BAY", "Chọn hành trình của bạn",
-        "Chọn một chuyến bay để xem thông tin chi tiết.", &body);
+    GtkWidget *flights = ui_content_page("", "", "", &body);
+    GtkWidget *tools=gtk_box_new(GTK_ORIENTATION_HORIZONTAL,8);
+    gtk_box_append(GTK_BOX(tools),ui_label("Sắp xếp",NULL));
+    app->result_sort=gtk_combo_box_text_new();
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app->result_sort),"Giá tăng dần");
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app->result_sort),"Bay nhanh nhất");
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app->result_sort),"Đi sớm nhất");
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app->result_sort),"Đi muộn nhất");
+    gtk_combo_box_set_active(GTK_COMBO_BOX(app->result_sort),0);
+    gtk_box_append(GTK_BOX(tools),app->result_sort);
+    gtk_box_append(GTK_BOX(tools),ui_label("Giá (nghìn đồng)",NULL));
+    app->result_min_price=gtk_spin_button_new_with_range(0,100000,100);
+    app->result_max_price=gtk_spin_button_new_with_range(0,100000,100);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(app->result_max_price),100000);
+    gtk_box_append(GTK_BOX(tools),app->result_min_price);gtk_box_append(GTK_BOX(tools),app->result_max_price);
+    app->result_time=gtk_combo_box_text_new();
+    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(app->result_time),"all","Mọi khung giờ");
+    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(app->result_time),"morning","Sáng");
+    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(app->result_time),"afternoon","Chiều");
+    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(app->result_time),"evening","Tối");
+    gtk_combo_box_set_active_id(GTK_COMBO_BOX(app->result_time),"all");
+    gtk_box_append(GTK_BOX(tools),app->result_time);
+    gtk_box_append(GTK_BOX(body),tools);
+    app->result_airlines=gtk_box_new(GTK_ORIENTATION_HORIZONTAL,8);
+    gtk_box_append(GTK_BOX(body),app->result_airlines);
+    app->result_summary=ui_label("", "muted");gtk_box_append(GTK_BOX(body),app->result_summary);
     app->results = gtk_list_box_new();
     add_class(app->results, "results-list");
     gtk_list_box_set_selection_mode(GTK_LIST_BOX(app->results), GTK_SELECTION_SINGLE);
     gtk_list_box_set_placeholder(GTK_LIST_BOX(app->results),
         ui_label("Chưa có chuyến bay. Hãy tìm hành trình ở trang chủ.", "muted"));
     g_signal_connect(app->results, "row-selected", G_CALLBACK(selected_flight), app);
+    gtk_list_box_set_filter_func(GTK_LIST_BOX(app->results),result_filter,app,NULL);
+    gtk_list_box_set_sort_func(GTK_LIST_BOX(app->results),result_sort,app,NULL);
+    g_signal_connect(app->result_sort,"changed",G_CALLBACK(results_changed),app);
+    g_signal_connect(app->result_time,"changed",G_CALLBACK(results_changed),app);
+    g_signal_connect(app->result_min_price,"value-changed",G_CALLBACK(results_changed),app);
+    g_signal_connect(app->result_max_price,"value-changed",G_CALLBACK(results_changed),app);
     GtkWidget *scroller = gtk_scrolled_window_new();
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroller), app->results);
     gtk_widget_set_vexpand(scroller, TRUE);
     gtk_box_append(GTK_BOX(body), scroller);
+    gtk_box_append(GTK_BOX(body),ui_button("So sánh chuyến đã chọn", "secondary-button",G_CALLBACK(compare_clicked),app));
+    app->compare_result=gtk_box_new(GTK_ORIENTATION_VERTICAL,10);
+    gtk_box_append(GTK_BOX(body),app->compare_result);
     app->flight_error=ui_label("","form-error");
     gtk_widget_set_visible(app->flight_error,FALSE);
     gtk_box_append(GTK_BOX(body),app->flight_error);

@@ -701,6 +701,13 @@ headerbar {
     font-weight: 800;
 }
 
+.compare-title { color: #182436; font-size: 18px; font-weight: 800; margin-top: 12px; }
+.compare-card { background: white; border: 1px solid #e9edf2; border-radius: 12px; padding: 16px; min-width: 190px; }
+.compare-airline { color: #182436; font-size: 15px; font-weight: 800; }
+.compare-route { color: #334155; font-size: 18px; font-weight: 800; }
+.compare-price { color: #e8604c; font-size: 14px; font-weight: 800; }
+.compare-value { color: #475569; font-size: 13px; }
+
 .status-bar {
     background: white;
     border-top: 1px solid #e9edf2;

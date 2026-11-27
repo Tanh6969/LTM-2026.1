@@ -99,8 +99,9 @@ Khi Go server khởi chạy với `NativeStore`, các lệnh xác thực dùng p
 | `0x0106` | `AUTH_PROFILE` | `{}` | Hồ sơ cá nhân |
 | `0x0107` | `AUTH_UPDATE` | Các trường hồ sơ | Hồ sơ đã cập nhật |
 | `0x0108` | `AUTH_CHANGE_PASSWORD` | `{oldPassword,newPassword}` | Hủy các phiên khác |
-| `0x0201` | `FLIGHT_SEARCH` | `{departureCity,arrivalCity,flightDate,class,adults,children,infants}` | `{data:[...]}` |
-| `0x0204` | `AIRPORT_LIST` | `{}` | `{data:[{city,airport}]}` |
+| `0x0201` | `FLIGHT_SEARCH` | `{departureCity,arrivalCity,flightDate,returnDate?,class,adults,children,infants}`; điểm đi/đến là mã IATA | `{data:[{...,durationMinutes,basePrice,totalPrice}]}` |
+| `0x0204` | `AIRPORT_LIST` | `{}` | `{data:[{code,city,airport}]}` |
+| `0x0205` | `FLIGHT_COMPARE` | `{flightIds:[2–4 ID],class}` | `{data:[{airline,departureTime,arrivalTime,durationMinutes,economyPrice,businessPrice,firstPrice,checkedBaggageKg,changeFee,cancelFee}]}` |
 
 `sessionId` là 32 byte ngẫu nhiên mã hóa hex. Hạng ghế: `economy`, `business`, `firstClass`. `flightDate` dùng `YYYY-MM-DD`. App GTK lưu phiên trong thư mục cấu hình người dùng và gửi `AUTH_RESUME` sau khi nối lại TCP. Frame push công khai dùng kind `5`.
 

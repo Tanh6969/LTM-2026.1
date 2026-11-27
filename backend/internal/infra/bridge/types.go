@@ -26,6 +26,7 @@ const (
 	MsgFlightGet    MsgType = 0x0202
 	MsgFlightList   MsgType = 0x0203
 	MsgAirportList  MsgType = 0x0204
+	MsgFlightCompare MsgType = 0x0205
 	MsgBookingHistory MsgType = 0x0502
 )
 
@@ -43,6 +44,7 @@ var msgNames = map[MsgType]string{
 	MsgFlightGet:    "FLIGHT_GET",
 	MsgFlightList:   "FLIGHT_LIST",
 	MsgAirportList:  "AIRPORT_LIST",
+	MsgFlightCompare: "FLIGHT_COMPARE",
 	MsgBookingHistory: "BOOKING_HISTORY",
 }
 
