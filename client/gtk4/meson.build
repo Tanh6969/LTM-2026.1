@@ -25,7 +25,33 @@ else
   message('GStreamer not found — video background disabled (slideshow fallback)')
 endif
 
+# Mỗi chức năng một file; thứ tự theo thư mục (xem bảng trong src/core/app.h).
+sources = files(
+  'src/main.c',
+  'src/core/app.c',
+  'src/net/net_client.c',
+  'src/net/request.c',
+  'src/util/json_util.c',
+  'src/util/format.c',
+  'src/ui/widgets.c',
+  'src/pages/hero_media.c',
+  'src/pages/home_page.c',
+  'src/pages/auth_page.c',
+  'src/pages/account_page.c',
+  'src/pages/flights_page.c',
+  'src/pages/tickets_page.c',
+  'src/booking/booking_draft.c',
+  'src/booking/booking_flow.c',
+  'src/booking/step_flight.c',
+  'src/booking/step_passengers.c',
+  'src/booking/step_seats.c',
+  'src/booking/step_payment.c',
+  'src/booking/step_done.c',
+  'src/booking/ticket_view.c',
+)
+
 executable('ltm-flight',
-  ['src/main.c', 'src/net_client.c', resources],
+  [sources, resources],
+  include_directories : include_directories('src'),
   dependencies : deps,
   install : true)

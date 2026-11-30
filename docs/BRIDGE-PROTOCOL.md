@@ -102,6 +102,14 @@ Khi Go server khởi chạy với `NativeStore`, các lệnh xác thực dùng p
 | `0x0201` | `FLIGHT_SEARCH` | `{departureCity,arrivalCity,flightDate,returnDate?,class,adults,children,infants}`; điểm đi/đến là mã IATA | `{data:[{...,durationMinutes,basePrice,totalPrice}]}` |
 | `0x0204` | `AIRPORT_LIST` | `{}` | `{data:[{code,city,airport}]}` |
 | `0x0205` | `FLIGHT_COMPARE` | `{flightIds:[2–4 ID],class}` | `{data:[{airline,departureTime,arrivalTime,durationMinutes,economyPrice,businessPrice,firstPrice,checkedBaggageKg,changeFee,cancelFee}]}` |
+| `0x0301` | `SEAT_MAP_GET` | `{flightId}` | `{flight,rows,columns,fares,seats:[{code,class,status}],holdMinutes}` |
+| `0x0302` | `BOOKING_CREATE` | `{flightId,class,contact,passengers[]}` | Đơn `pending`, ghế được giữ 10 phút; trùng ghế → 409 `SEAT_TAKEN:…` |
+| `0x0303` | `BOOKING_RELEASE` | `{pnr,email}` | Nhả ghế của đơn chưa thanh toán |
+| `0x0401` | `PAYMENT_PAY` | `{pnr,email,method,testCard\|wallet}` | Tóm tắt đơn `confirmed`; idempotent; thẻ bị từ chối → 402 |
+| `0x0502` | `BOOKING_HISTORY` | `{}` (cần đăng nhập) | `{data:[tóm tắt đơn]}` |
+| `0x0601` | `SEAT_MAP_CHANGED` (push) | — | `{event,flightId}` tới mọi client |
+
+Chi tiết payload, mã lỗi và cơ chế chống bán trùng ghế: [LUONG-DAT-VE.md](LUONG-DAT-VE.md). Cần áp dụng migration `000007_booking_flow`.
 
 `sessionId` là 32 byte ngẫu nhiên mã hóa hex. Hạng ghế: `economy`, `business`, `firstClass`. `flightDate` dùng `YYYY-MM-DD`. App GTK lưu phiên trong thư mục cấu hình người dùng và gửi `AUTH_RESUME` sau khi nối lại TCP. Frame push công khai dùng kind `5`.
 

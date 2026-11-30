@@ -1,6 +1,8 @@
 # LTM Flight desktop (GTK4 + C)
 
-Ứng dụng desktop C gọi C gateway ở cổng `9000` bằng protocol công khai 32 byte. Giao diện hiện nối các message Go đã đăng ký: health, đăng ký, đăng nhập, tìm chuyến, danh sách và chi tiết chuyến. Trang vé/đặt chỗ đang ghi rõ việc cần bổ sung handler Go; không dùng dữ liệu giả để báo thành công.
+Ứng dụng desktop C gọi C gateway ở cổng `9000` bằng protocol công khai 32 byte. Mọi dữ liệu (sân bay, chuyến bay, sơ đồ ghế, đơn, thanh toán) lấy từ server thật; client không tự sinh dữ liệu.
+
+Chức năng hiện có: đăng ký/đăng nhập/nối lại phiên, tìm kiếm + lọc + so sánh chuyến, **đặt vé 5 bước** (chuyến bay → hành khách → chọn ghế → thanh toán mô phỏng → hoàn tất), **Vé của tôi**, hồ sơ cá nhân. Luồng đặt vé mô tả ở [docs/LUONG-DAT-VE.md](../../docs/LUONG-DAT-VE.md).
 
 ## Build trên Windows
 
@@ -12,28 +14,46 @@
    pacman -S mingw-w64-ucrt-x86_64-toolchain mingw-w64-ucrt-x86_64-gtk4 mingw-w64-ucrt-x86_64-json-glib mingw-w64-ucrt-x86_64-meson mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-pkgconf
    ```
 
-3. Vào thư mục `client/gtk4` và build:
+3. Vào thư mục `client/gtk4` và build bằng **một trong hai cách**:
 
    ```sh
-   meson setup build
+   # Cách 1: Meson
+   meson setup build          # lần đầu; đã có thư mục build cũ thì dùng: meson setup --reconfigure build
    meson compile -C build
    ./build/ltm-flight.exe
+
+   # Cách 2: Makefile (giống bài tập trên lớp)
+   make
+   ./ltm-flight.exe
    ```
 
-Máy chạy app cần GTK runtime/DLL tương ứng; file `.exe` đơn lẻ chưa đủ để phát hành.
-Ảnh nền, logo và CSS được nhúng vào `.exe` bằng GResource lúc build. Nếu Windows báo không thể ghi `ltm-flight.exe` khi biên dịch lại, hãy đóng cửa sổ ứng dụng đang chạy rồi chạy lại `meson compile -C build`.
-
-Trang chủ dùng ảnh từ `frontend/public`: hero tự chuyển ảnh bằng hiệu ứng fade, thẻ điểm đến có ảnh và có thể bấm để điền điểm đi/đến vào form, khối giới thiệu và dải logo hãng bay. Ảnh hero được giải mã ở kích thước hiển thị để chuyển cảnh nhẹ hơn. Chuyển trang cũng dùng fade. Khi GTK tắt hiệu ứng chuyển động (`gtk-enable-animations`), app giữ ảnh tĩnh và tắt chuyển trang động. Form tìm chuyến có bố cục tab/ô tìm kiếm gần bản web; hai tab quản lý đặt vé và làm thủ tục hiển thị nhưng bị vô hiệu hóa cho tới khi có handler tương ứng ở server.
+Máy chạy app cần GTK runtime/DLL tương ứng; file `.exe` đơn lẻ chưa đủ để phát hành. Ảnh, logo và CSS được nhúng vào `.exe` bằng GResource lúc build. Nếu Windows báo không ghi được `ltm-flight.exe`, hãy đóng cửa sổ app đang chạy rồi build lại.
 
 ## Cấu hình
 
-Mặc định kết nối `127.0.0.1:9000`. Có thể đặt biến môi trường `LTM_SERVER_HOST` và `LTM_SERVER_PORT` trước khi chạy app. Chạy Go backend và C gateway như trong [kế hoạch GTK4](../../docs/KE-HOACH-GTK4-C.md). Nếu app Windows và server WSL ở khác không gian mạng, đặt host thành địa chỉ mà Windows truy cập được.
+Mặc định kết nối `127.0.0.1:9000`. Đặt `LTM_SERVER_HOST` và `LTM_SERVER_PORT` trước khi chạy nếu server ở máy khác hoặc trong WSL. Server Go cần migration tới `000007_booking_flow` (hoặc DB mới nạp `backend/db/full_setup.sql`).
 
 ## Cấu trúc mã
 
-- `src/main.c`: GTK app, màn hình, request queue, worker thread, JSON payload/response.
-- `src/net_client.c`: Winsock (hoặc POSIX), frame 32 byte, big-endian, CRC32, đọc/ghi đầy đủ.
-- `src/net_client.h`: API mạng C tách khỏi GTK.
-- `resources/`: logo, ảnh nền và CSS theo bộ màu của giao diện web; Meson nhúng các tệp này vào ứng dụng.
+Mỗi chức năng là một cặp `.h/.c`, mỗi file có chú thích đầu file giải thích nhiệm vụ.
 
-Worker là nơi duy nhất dùng socket. Kết quả được đưa về GTK main context trước khi sửa widget. Client lưu `session_id` vào thư mục cấu hình người dùng (`ltm-flight/session`), tự gửi `AUTH_RESUME` khi mở app và sau khi TCP nối lại. Thông báo push được chuyển về thanh trạng thái. Đăng xuất xóa phiên trong DB và tệp cục bộ. Cần áp dụng migration `000005_native_auth` trước khi chạy Go server. Tìm kiếm dùng dữ liệu thật từ server; đăng ký yêu cầu SĐT 10 chữ số, mật khẩu từ 8 ký tự có chữ và số.
+```text
+src/
+  main.c                  Lắp ráp: tạo TCP client, cửa sổ, header, các trang
+  core/app.h/.c           struct App (trạng thái chung), chuyển trang, thanh trạng thái, lưu phiên, xử lý push
+  net/protocol.h          Bảng mã message (khớp backend/internal/infra/bridge/types.go)
+  net/net_client.h/.c     Socket Winsock/POSIX, frame 32 byte, CRC32, nối lại phiên
+  net/request.h/.c        Worker thread + hàng đợi: GTK không bao giờ chờ socket
+  util/json_util.h/.c     Đọc/ghi JSON an toàn
+  util/format.h/.c        Định dạng tiền/giờ, dịch mã lỗi server sang tiếng Việt
+  ui/widgets.h/.c         Widget dùng chung (nhãn, nút, ô nhập, thẻ...)
+  pages/                  [Đức Hiếu] trang chủ + form tìm kiếm, đăng nhập/đăng ký, kết quả tìm
+                          kiếm + so sánh, tài khoản, nền video/ảnh; [Tuấn Anh] vé của tôi
+  booking/                [Tuấn Anh] luồng đặt vé: booking_flow (khung), booking_draft (dữ liệu),
+                          step_flight, step_passengers, step_seats, step_payment, step_done, ticket_view
+resources/                Ảnh, CSS (style.css), GResource
+```
+
+Luồng một request: trang gọi `net_request(app, MSG_..., json, callback)` → worker thread gửi frame và chờ đúng `req_id` → kết quả được đưa về GTK main thread bằng `g_main_context_invoke` → `callback(app, reply)` cập nhật giao diện. Push từ server (ví dụ `SEAT_MAP_CHANGED`) đi qua `app_handle_push()`.
+
+Client lưu `session_id` vào thư mục cấu hình người dùng (`ltm-flight/session`), tự gửi `AUTH_RESUME` khi mở app và sau khi TCP nối lại. Đăng xuất xóa phiên trong DB và file cục bộ.

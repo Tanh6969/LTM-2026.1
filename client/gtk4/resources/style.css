@@ -372,8 +372,6 @@ headerbar {
     border-radius: 32px;
     min-width: 64px;
     min-height: 64px;
-    max-width: 64px;
-    max-height: 64px;
 }
 
 .feature-icon-symbol {
@@ -450,8 +448,6 @@ headerbar {
     border-radius: 32px;
     min-width: 64px;
     min-height: 64px;
-    max-width: 64px;
-    max-height: 64px;
 }
 
 .feature-icon-symbol {
@@ -488,7 +484,6 @@ headerbar {
     font-weight: 600;
     padding: 8px 14px;
     border-radius: 6px;
-    text-align: left;
 }
 
 .airport-popover-item:hover {
@@ -715,34 +710,161 @@ headerbar {
     padding: 9px 28px;
 }
 
-/* ── Booking & Step Indicator Styles ── */
-.step-bar { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 14px 24px; margin-bottom: 20px; }
-.step-item { font-size: 13px; font-weight: 700; color: #94a3b8; }
-.step-item.step-active { color: #e8604c; font-weight: 800; }
-.step-item.step-done { color: #059669; }
-.step-arrow { color: #cbd5e1; font-weight: 700; margin: 0 10px; }
+/* ==========================================================================
+   Thành phần chung
+   ========================================================================== */
+.form-error { color: #dc2626; font-weight: 600; }
+.form-success { color: #059669; font-weight: 600; }
+.form-error-banner {
+    background: #fef2f2; border: 1px solid #fecaca; border-radius: 10px;
+    color: #b91c1c; font-weight: 600; padding: 12px 16px;
+}
+.entry-error, .entry-error:focus { border-color: #ef4444; background: #fff7f7; }
+.card-title { color: #182436; font-size: 17px; font-weight: 800; }
+.kv-value { color: #182436; font-weight: 700; }
+.header-user { color: #334155; font-weight: 700; }
+.empty-state { color: #66758a; font-size: 15px; padding: 48px 12px; }
+.empty-card { background: white; border: 1px dashed #cbd5e1; border-radius: 14px; padding: 28px; }
 
-/* ── Seat Map Styles ── */
-.cabin-frame { background: #ffffff; border: 2px solid #e2e8f0; border-radius: 40px 40px 16px 16px; padding: 24px; box-shadow: 0 4px 16px rgba(0,0,0,0.04); }
-.cabin-head { background: #f1f5f9; border-radius: 20px 20px 6px 6px; padding: 10px; color: #64748b; font-size: 12px; font-weight: 800; }
-.seat-btn { min-width: 44px; min-height: 42px; border-radius: 8px; font-size: 13px; font-weight: 700; padding: 0; box-shadow: none; }
-.seat-available { background: #ffffff; border: 1.5px solid #94a3b8; color: #1e293b; }
-.seat-available:hover { background: #fff5f3; border-color: #e8604c; color: #e8604c; }
-.seat-selected { background: #e8604c; border: 1.5px solid #d34833; color: #ffffff; }
-.seat-selected:hover { background: #d34833; color: #ffffff; }
-.seat-booked { background: #f1f5f9; border: 1px solid #e2e8f0; color: #94a3b8; }
-.seat-blocked { background: #fee2e2; border: 1px solid #fca5a5; color: #dc2626; }
-.seat-aisle-num { min-width: 34px; color: #94a3b8; font-size: 12px; font-weight: 800; }
-.legend-box { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px; }
-.legend-sample { min-width: 24px; min-height: 24px; border-radius: 6px; }
+.chip, .chip-success, .chip-warning, .chip-muted {
+    border-radius: 999px; font-size: 12px; font-weight: 800; padding: 3px 12px;
+}
+.chip { background: #fff1ee; color: #d34833; }
+.chip-success { background: #ecfdf5; color: #047857; }
+.chip-warning { background: #fffbeb; color: #b45309; }
+.chip-muted { background: #f1f5f9; color: #64748b; }
 
-/* ── Summary & Order Box ── */
-.summary-card { background: #fffaf8; border: 1px solid #fed7aa; border-radius: 12px; padding: 20px; }
+/* Form tìm kiếm ở trang chủ */
+.search-options { border-top: 1px solid #edf0f3; padding: 10px 18px; }
+.search-options spinbutton { min-height: 34px; }
+.search-error { padding: 0 18px 12px; }
+
+/* ==========================================================================
+   Trang kết quả tìm kiếm
+   ========================================================================== */
+.search-summary {
+    background: white; border: 1px solid #e9edf2; border-radius: 12px; padding: 12px 18px;
+}
+.search-summary-text { color: #182436; font-size: 15px; font-weight: 700; }
+.filter-card { background: white; border: 1px solid #e9edf2; border-radius: 14px; padding: 18px; }
+.flight-time { color: #182436; font-size: 22px; font-weight: 800; }
+.flight-line { color: #cbd5e1; font-weight: 700; }
+.flight-badge { color: #047857; font-size: 12px; font-weight: 800; }
+.seats-low { color: #dc2626; font-size: 12px; font-weight: 700; }
+
+/* ==========================================================================
+   Luồng đặt vé
+   ========================================================================== */
+.booking-page { padding: 22px 40px 26px; }
+.booking-step { padding: 2px 4px 24px; }
+.step-actions { border-top: 1px solid #e9edf2; padding-top: 16px; margin-top: 4px; }
+
+/* Thanh tiến trình 5 bước */
+.stepper { padding: 4px 0 2px; }
+.stepper-circle {
+    background: white; border: 2px solid #cbd5e1; border-radius: 999px; color: #94a3b8;
+    font-size: 15px; font-weight: 800; min-width: 38px; min-height: 38px;
+}
+.stepper-circle.is-active { border-color: #e8604c; color: #e8604c; background: #fff5f3; }
+.stepper-circle.is-done { background: #e8604c; border-color: #e8604c; color: white; }
+.stepper-title { color: #94a3b8; font-size: 13px; font-weight: 700; }
+.stepper-title.is-active { color: #e8604c; }
+.stepper-title.is-done { color: #334155; }
+.stepper-line { background: #e2e8f0; min-width: 70px; min-height: 2px; margin: 19px 10px 0; }
+.stepper-line.is-done { background: #e8604c; }
+
+/* Khung tóm tắt bên phải */
+.summary-card { background: #fffaf8; border: 1px solid #fed7c3; border-radius: 14px; padding: 20px; }
 .summary-title { color: #c2410c; font-size: 16px; font-weight: 800; }
-.price-total { color: #e8604c; font-size: 24px; font-weight: 800; }
+.summary-route { color: #182436; font-size: 24px; font-weight: 800; }
+.summary-line { color: #334155; font-weight: 600; }
+.summary-pnr { color: #c2410c; font-weight: 800; letter-spacing: 2px; }
+.summary-note { color: #94a3b8; font-size: 12px; }
+.price-total { color: #e8604c; font-size: 26px; font-weight: 800; }
 
-/* ── Confirmation & Boarding Pass ── */
-.boarding-pass-card { background: #ffffff; border: 2px dashed #e2e8f0; border-radius: 18px; padding: 28px; box-shadow: 0 10px 30px rgba(0,0,0,0.06); }
-.success-circle { background: #ecfdf5; border-radius: 50%; min-width: 64px; min-height: 64px; color: #059669; font-size: 32px; font-weight: 800; }
-.pnr-box { background: #fff7ed; border: 1.5px solid #fdba74; border-radius: 8px; padding: 8px 18px; color: #ea580c; font-size: 16px; font-weight: 800; }
-.barcode-text { font-family: monospace; letter-spacing: 4px; font-size: 18px; color: #475569; }
+/* Bước 1 */
+.journey { padding: 6px 0; }
+.journey-time { color: #182436; font-size: 30px; font-weight: 800; }
+.journey-code { color: #e8604c; font-size: 16px; font-weight: 800; }
+.info-tile { background: #f8fafc; border-radius: 10px; padding: 12px 14px; }
+.info-value { color: #182436; font-weight: 700; }
+
+/* Bước 2 */
+.form-dropdown > button { min-height: 42px; border-radius: 8px; }
+
+/* Bước 3: chọn ghế */
+.pax-pick { background: white; border: 1px solid #e2e8f0; border-radius: 10px; box-shadow: none; padding: 9px 12px; }
+.pax-pick:hover { border-color: #e8604c; }
+.pax-pick.is-active { background: #fff5f3; border: 2px solid #e8604c; }
+.pax-pick-name { color: #182436; font-weight: 700; }
+.pax-pick-seat { color: #e8604c; font-weight: 800; }
+.pax-pick-missing { color: #b45309; font-weight: 700; }
+.picking-banner {
+    background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 10px;
+    color: #1d4ed8; font-weight: 700; padding: 10px 14px;
+}
+.cabin-frame {
+    background: white; border: 2px solid #e2e8f0; border-radius: 120px 120px 22px 22px;
+    padding: 34px 30px 26px;
+}
+.cabin-head { color: #64748b; font-size: 12px; font-weight: 800; padding-bottom: 6px; }
+.cabin-zone {
+    color: #c2410c; font-size: 11px; font-weight: 800; letter-spacing: 1px;
+    border-top: 1px dashed #fed7c3; padding-top: 8px; margin-top: 6px;
+}
+.seat-col-label, .seat-aisle, .seat-gap { min-width: 36px; }
+.seat-col-label { color: #64748b; font-size: 12px; font-weight: 800; }
+.seat-aisle { color: #94a3b8; font-size: 11px; font-weight: 800; }
+.seat {
+    min-width: 36px; min-height: 34px; padding: 0; border-radius: 8px 8px 5px 5px;
+    font-size: 12px; font-weight: 800; box-shadow: none;
+}
+.seat-available { background: white; border: 1.5px solid #94a3b8; color: #475569; }
+.seat-available.seat-premium { border-color: #f59e0b; background: #fffbeb; }
+.seat-available:hover { background: #fff5f3; border-color: #e8604c; color: #e8604c; }
+.seat-selected, .seat-selected:hover { background: #e8604c; border: 1.5px solid #c2410c; color: white; }
+.seat-held { background: #fef3c7; border: 1px solid #fcd34d; color: #b45309; }
+.seat-booked { background: #e2e8f0; border: 1px solid #cbd5e1; color: #94a3b8; }
+.seat-other-class { background: #f8fafc; border: 1px dashed #e2e8f0; color: #cbd5e1; }
+.seat:disabled { opacity: 1; }
+.legend-sample { min-width: 22px; min-height: 20px; border-radius: 6px 6px 4px 4px; }
+
+/* Bước 4: thanh toán */
+.hold-bar { background: #fff7ed; border: 1px solid #fdba74; border-radius: 12px; padding: 12px 18px; }
+.hold-pnr { color: #c2410c; font-size: 17px; font-weight: 800; letter-spacing: 1px; }
+.hold-timer { color: #9a3412; font-weight: 600; }
+.hold-timer-value { color: #c2410c; font-size: 20px; font-weight: 800; }
+.hold-timer.timer-urgent .hold-timer-value { color: #dc2626; }
+.expired-card { background: #fef2f2; border: 1px solid #fecaca; border-radius: 14px; padding: 20px; }
+.pay-option { border: 1px solid #e2e8f0; border-radius: 12px; padding: 14px 16px; }
+.pay-option-title { color: #182436; font-weight: 800; }
+.pay-note { background: #f1f5f9; border-radius: 8px; color: #475569; font-size: 13px; padding: 10px 12px; }
+.pay-button { min-width: 230px; font-size: 15px; }
+
+/* Bước 5 + Vé của tôi */
+.done-hero { background: white; border: 1px solid #d1fae5; border-radius: 16px; padding: 26px; }
+.done-check {
+    background: #10b981; border-radius: 999px; color: white; font-size: 28px; font-weight: 800;
+    min-width: 58px; min-height: 58px;
+}
+.done-title { color: #065f46; font-size: 26px; font-weight: 800; }
+.done-caption { color: #64748b; font-size: 12px; font-weight: 800; margin-top: 8px; }
+.done-pnr {
+    background: #fff7ed; border: 2px dashed #fb923c; border-radius: 10px; color: #c2410c;
+    font-size: 30px; font-weight: 800; letter-spacing: 6px; padding: 6px 22px;
+}
+.boarding-pass {
+    background: white; border: 1px solid #e2e8f0; border-radius: 16px;
+    box-shadow: 0 6px 20px rgba(20, 40, 60, 0.07);
+}
+.pass-main { padding: 18px 22px; }
+.pass-brand { color: #e8604c; font-size: 12px; font-weight: 800; letter-spacing: 1px; }
+.pass-pnr { color: #c2410c; font-weight: 800; letter-spacing: 1px; }
+.pass-name { color: #182436; font-size: 18px; font-weight: 800; }
+.pass-code { color: #182436; font-size: 28px; font-weight: 800; }
+.pass-time { color: #475569; font-weight: 700; }
+.pass-notice { color: #64748b; font-size: 12px; }
+.pass-stub { background: #fff7f5; border-left: 2px dashed #fdba74; border-radius: 0 16px 16px 0; padding: 18px; }
+.pass-seat { color: #e8604c; font-size: 32px; font-weight: 800; }
+.pass-ticket-code { color: #334155; font-family: monospace; font-weight: 700; }
+.booking-pnr { color: #182436; font-size: 20px; font-weight: 800; letter-spacing: 2px; }

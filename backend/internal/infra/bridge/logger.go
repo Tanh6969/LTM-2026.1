@@ -113,6 +113,8 @@ var sensitiveKeys = map[string]bool{
 	"token": true, "accesstoken": true,
 	"cardnumber": true, "cvc": true, "cvv": true, "clientsecret": true,
 	"identificationnumber": true, "passportnumber": true,
+	// luong dat ve: so giay to hanh khach, so the thu nghiem, phien dang nhap
+	"idnumber": true, "testcard": true, "sessionid": true,
 }
 
 // MaskJSON thay gia tri cua cac khoa nhay cam (mat khau, token, so the, CCCD...) bang "****".
