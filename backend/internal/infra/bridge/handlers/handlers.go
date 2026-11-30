@@ -33,6 +33,9 @@ func Register(r *bridge.Router, d Deps) {
 	registerSystem(r, d)
 	registerAuth(r, d)
 	registerFlight(r, d)
+	if d.Native != nil {
+		registerNativeBooking(r, d.Native)
+	}
 }
 
 // decode giai ma payload vao dst. Payload rong duoc coi la {} de cac thong diep khong tham so van chay.

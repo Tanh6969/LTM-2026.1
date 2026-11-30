@@ -97,6 +97,23 @@ func main() {
 		Logger:  bridge.NewTextLogger(logWriter, cfg.AppEnv == "development"),
 	}, router)
 
+	// Dat ve: day SEAT_MAP_CHANGED toi moi client va dinh ky nha ghe het han giu.
+	deps.Native.Broadcast = srv.Broadcast
+	go func() {
+		ticker := time.NewTicker(30 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if err := deps.Native.ExpireHolds(ctx); err != nil {
+					log.Printf("nha ghe het han that bai: %v", err)
+				}
+			}
+		}
+	}()
+
 	log.Printf("bridge dang lang nghe tren %s %s (cho netcore ket noi)", cfg.BridgeNetwork, cfg.BridgeAddress)
 	if err := srv.ListenAndServe(ctx); err != nil {
 		log.Fatal("bridge server stopped: ", err)

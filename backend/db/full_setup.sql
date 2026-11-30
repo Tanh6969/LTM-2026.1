@@ -11,7 +11,7 @@
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
 -- ---------- Dọn sạch ----------
-DROP TABLE IF EXISTS TicketChanges, Notifications, FlightStatusHistory, Payments,
+DROP TABLE IF EXISTS Sessions, LoginAttempts, TicketChanges, Notifications, FlightStatusHistory, Payments,
   TicketOwnerSnapshots, Tickets, Seats, Bookings, FlightFares, Flights, Airports, Airlines,
   News, Admins, Customers, Users, schema_migrations CASCADE;
 
@@ -260,6 +260,27 @@ CREATE TABLE Notifications (
 
 CREATE INDEX idx_notifications_user ON Notifications (user_id, is_read);
 CREATE INDEX idx_notifications_booking ON Notifications (booking_id);
+
+-- ---------- Phiên đăng nhập native (giống migration 000005) ----------
+CREATE TABLE Sessions (
+  session_id TEXT PRIMARY KEY,
+  user_id BIGINT NOT NULL REFERENCES Users(user_id) ON DELETE CASCADE,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  expires_at timestamptz NOT NULL,
+  last_seen_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX sessions_user_id_idx ON Sessions(user_id);
+CREATE INDEX sessions_expires_at_idx ON Sessions(expires_at);
+
+CREATE TABLE LoginAttempts (
+  email TEXT NOT NULL,
+  attempted_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX login_attempts_email_time_idx ON LoginAttempts(email, attempted_at);
+
+-- ---------- Giữ ghế / đặt vé (giống migration 000007) ----------
+CREATE INDEX idx_bookings_pending_hold ON Bookings (hold_expires_at) WHERE status = 'pending';
+CREATE INDEX idx_seats_held_by_booking ON Seats (held_by_booking) WHERE held_by_booking IS NOT NULL;
 
 -- =====================================================================
 -- DỮ LIỆU MẪU

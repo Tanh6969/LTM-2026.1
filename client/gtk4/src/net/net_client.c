@@ -1,7 +1,15 @@
+/**
+ * @file net_client.c
+ * @brief Cài đặt TCP client: Winsock (Windows) hoặc POSIX socket, frame 32 byte, CRC32.
+ *
+ * TCP là luồng byte, không giữ ranh giới thông điệp, nên read_all/write_all lặp tới khi
+ * đủ số byte. Mỗi frame được kiểm tra magic, version, độ dài và CRC trước khi dùng.
+ */
 #ifndef _WIN32
 #define _POSIX_C_SOURCE 200809L
 #endif
 #include "net_client.h"
+#include "protocol.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -35,6 +43,7 @@ typedef int socket_t;
 #define KIND_RESPONSE 2u
 #define KIND_PING 3u
 #define KIND_PONG 4u
+#define KIND_PUSH 5u
 
 struct NetClient {
     char *host;
@@ -44,7 +53,7 @@ struct NetClient {
     uint64_t next_id;
     char session_id[65];
     int must_resume;
-    void (*push_handler)(const char *, void *);
+    NetPushHandler push_handler;
     void *push_data;
     time_t last_reconnect;
     GMutex session_mu;
@@ -208,11 +217,11 @@ NetReply net_client_request(NetClient *c, uint16_t type, const char *json) {
     memcpy(saved_session, c->session_id, sizeof saved_session);
     must_resume = c->must_resume;
     g_mutex_unlock(&c->session_mu);
-    if (must_resume && saved_session[0] && type != 0x0105) {
+    if (must_resume && saved_session[0] && type != MSG_RESUME) {
         char payload[96];
         snprintf(payload, sizeof payload, "{\"sessionId\":\"%s\"}", saved_session);
         uint64_t resume_id = c->next_id++;
-        if (send_frame(c, KIND_REQUEST, 0x0105, resume_id, c->seq++, payload, strlen(payload)) != 0)
+        if (send_frame(c, KIND_REQUEST, MSG_RESUME, resume_id, c->seq++, payload, strlen(payload)) != 0)
             goto network_error;
         for (;;) {
             uint16_t kind, status; uint64_t got_id; uint32_t seq; char *body = NULL;
@@ -221,8 +230,8 @@ NetReply net_client_request(NetClient *c, uint16_t type, const char *json) {
                 int rc = send_frame(c, KIND_PONG, 0, 0, seq, NULL, 0);
                 free(body); if (rc != 0) goto network_error; continue;
             }
-            if (kind == 5u) {
-                if (c->push_handler) c->push_handler(body, c->push_data);
+            if (kind == KIND_PUSH) {
+                if (c->push_handler) c->push_handler(status, body, c->push_data);
                 free(body); continue;
             }
             if (kind == KIND_RESPONSE && got_id == resume_id) {
@@ -253,13 +262,13 @@ NetReply net_client_request(NetClient *c, uint16_t type, const char *json) {
             if (rc != 0) goto network_error;
             continue;
         }
-        if (kind == 5u) {
-            if (c->push_handler) c->push_handler(body, c->push_data);
+        if (kind == KIND_PUSH) {
+            if (c->push_handler) c->push_handler(response_type, body, c->push_data);
             free(body);
             continue;
         }
         if (kind == KIND_RESPONSE && response_id == id) {
-            if (type == 0x0105 && response_type == 0) {
+            if (type == MSG_RESUME && response_type == 0) {
                 g_mutex_lock(&c->session_mu); c->must_resume = 0; g_mutex_unlock(&c->session_mu);
             }
             reply.status = response_type;
@@ -274,7 +283,7 @@ network_error:
     return reply;
 }
 
-void net_client_set_push_handler(NetClient *c, void (*handler)(const char *, void *), void *data) {
+void net_client_set_push_handler(NetClient *c, NetPushHandler handler, void *data) {
     if (!c) return;
     c->push_handler = handler;
     c->push_data = data;
@@ -292,7 +301,7 @@ void net_client_poll(NetClient *c) {
             c->last_reconnect = now;
             char payload[96];
             snprintf(payload, sizeof payload, "{\"sessionId\":\"%s\"}", saved_session);
-            NetReply reply = net_client_request(c, 0x0105, payload);
+            NetReply reply = net_client_request(c, MSG_RESUME, payload);
             if (reply.status == 401) {
                 g_mutex_lock(&c->session_mu); c->session_id[0] = 0; c->must_resume = 0; g_mutex_unlock(&c->session_mu);
             }
@@ -309,8 +318,8 @@ void net_client_poll(NetClient *c) {
     if (read_frame(c, &kind, &type, &id, &seq, &body) != 0) { disconnect_client(c); return; }
     if (kind == KIND_PING) {
         if (send_frame(c, KIND_PONG, 0, 0, seq, NULL, 0) != 0) disconnect_client(c);
-    } else if (kind == 5u && c->push_handler) {
-        c->push_handler(body, c->push_data);
+    } else if (kind == KIND_PUSH && c->push_handler) {
+        c->push_handler(type, body, c->push_data);
     }
     free(body);
 }

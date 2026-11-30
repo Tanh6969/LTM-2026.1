@@ -20,7 +20,14 @@ import (
 var emailPattern = regexp.MustCompile(`^[^\s@]+@[^\s@]+\.[^\s@]+$`)
 var phonePattern = regexp.MustCompile(`^[0-9]{10}$`)
 
-type NativeStore struct{ Pool *pgxpool.Pool; mu sync.Mutex; cache map[string]searchCache }
+type NativeStore struct {
+	Pool  *pgxpool.Pool
+	mu    sync.Mutex
+	cache map[string]searchCache
+	// Broadcast day tin PUSH toi moi client (gan bang Server.Broadcast trong main).
+	// De nil thi bo qua (vd trong test).
+	Broadcast func(t bridge.MsgType, payload any) error
+}
 type searchCache struct { until time.Time; data []map[string]any }
 
 type profile struct {
