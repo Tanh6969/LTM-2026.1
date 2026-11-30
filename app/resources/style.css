@@ -897,3 +897,19 @@ spinbutton.counter > button:hover { background-color: #fff1ee; }
     background-image: none;
 }
 .secondary-button { box-shadow: none; }
+
+/* Theme GTK 4.24 trên Windows gán màu thẳng cho label bên trong nút, làm màu đặt cho nút
+   (vd .nav-link) không có tác dụng. Cho label kế thừa màu của nút. Lớp riêng của label
+   (vd .search-tab-label) vẫn được ưu tiên vì selector theo lớp mạnh hơn. */
+button label { color: inherit; }
+
+/* Header giống navbar của web: chữ đen, mục đang mở màu cam, nút Đăng ký nền cam. */
+.nav-link { color: #1f2937; font-size: 17px; font-weight: 600; }
+.nav-link:hover { color: #e8604c; background-color: transparent; }
+.nav-link.nav-active { color: #e8604c; font-weight: 700; }
+.header-btn-login { color: #1f2937; }
+.header-btn-login:hover { color: #e8604c; }
+.header-btn-signup, .header-btn-signup:hover { color: white; }
+.header-search { min-width: 44px; min-height: 44px; padding: 0; background-image: none; }
+.header-search:hover { background-color: #fde2dc; }
+.primary-button, .primary-button:hover { color: white; }

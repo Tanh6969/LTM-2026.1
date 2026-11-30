@@ -520,6 +520,15 @@ static GtkWidget *hero_section(App *app) {
     return hero;
 }
 
+/* Icon cam cỡ lớn (resources/icon-<name>-lg.svg) cho thẻ dịch vụ và ô giới thiệu. */
+static GtkWidget *large_icon(const char *name) {
+    char *path = g_strdup_printf("/vn/ltm/flight/icon-%s-lg.svg", name);
+    GtkWidget *image = gtk_image_new_from_resource(path);
+    gtk_image_set_pixel_size(GTK_IMAGE(image), 30);
+    g_free(path);
+    return image;
+}
+
 static GtkWidget *feature_card(const char *icon, const char *title) {
     GtkWidget *card = ui_card("feature-card", 14);
     gtk_widget_set_hexpand(card, TRUE);
@@ -527,9 +536,10 @@ static GtkWidget *feature_card(const char *icon, const char *title) {
     gtk_widget_add_css_class(icon_box, "feature-icon-wrapper");
     gtk_widget_set_size_request(icon_box, 64, 64);
     gtk_widget_set_halign(icon_box, GTK_ALIGN_CENTER);
-    GtkWidget *symbol = ui_label(icon, "feature-icon-symbol");
+    GtkWidget *symbol = large_icon(icon);
     gtk_widget_set_hexpand(symbol, TRUE);
     gtk_widget_set_halign(symbol, GTK_ALIGN_CENTER);
+    gtk_widget_set_valign(symbol, GTK_ALIGN_CENTER);
     gtk_box_append(GTK_BOX(icon_box), symbol);
     GtkWidget *label = ui_label(title, "feature-title");
     gtk_widget_set_halign(label, GTK_ALIGN_CENTER);
@@ -575,10 +585,12 @@ static GtkWidget *partner_logo(const char *image) {
     return card;
 }
 
-static GtkWidget *about_tile(const char *symbol, const char *title) {
+static GtkWidget *about_tile(const char *icon, const char *title) {
     GtkWidget *tile = ui_card("about-tile", 10);
     gtk_widget_set_hexpand(tile, TRUE);
-    gtk_box_append(GTK_BOX(tile), ui_label(symbol, "about-icon"));
+    GtkWidget *image = large_icon(icon);
+    gtk_widget_set_halign(image, GTK_ALIGN_START);
+    gtk_box_append(GTK_BOX(tile), image);
     gtk_box_append(GTK_BOX(tile), ui_label(title, "about-tile-title"));
     return tile;
 }
@@ -652,11 +664,11 @@ GtkWidget *home_page_new(App *app) {
     gtk_box_append(GTK_BOX(services), ui_label("Dịch vụ cho hành trình thuận tiện hơn", "section-title"));
     GtkWidget *cards = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 14);
     gtk_widget_set_margin_top(cards, 12);
-    gtk_box_append(GTK_BOX(cards), feature_card("✈", "Chọn chỗ ngồi"));
-    gtk_box_append(GTK_BOX(cards), feature_card("✦", "Hạng ghế linh hoạt"));
-    gtk_box_append(GTK_BOX(cards), feature_card("₫", "Thanh toán nhanh"));
-    gtk_box_append(GTK_BOX(cards), feature_card("✉", "Vé điện tử"));
-    gtk_box_append(GTK_BOX(cards), feature_card("⚑", "Thông báo chuyến bay"));
+    gtk_box_append(GTK_BOX(cards), feature_card("seat", "Chọn chỗ ngồi"));
+    gtk_box_append(GTK_BOX(cards), feature_card("plane", "Hạng ghế linh hoạt"));
+    gtk_box_append(GTK_BOX(cards), feature_card("card", "Thanh toán nhanh"));
+    gtk_box_append(GTK_BOX(cards), feature_card("ticket", "Vé điện tử"));
+    gtk_box_append(GTK_BOX(cards), feature_card("bell", "Thông báo chuyến bay"));
     gtk_box_append(GTK_BOX(services), cards);
     gtk_box_append(GTK_BOX(page), services);
 
@@ -727,10 +739,10 @@ GtkWidget *home_page_new(App *app) {
     gtk_grid_set_column_spacing(GTK_GRID(about_grid), 12);
     gtk_widget_set_hexpand(about_grid, TRUE);
     gtk_widget_set_valign(about_grid, GTK_ALIGN_CENTER);
-    gtk_grid_attach(GTK_GRID(about_grid), about_tile("✈", "1. Tìm chuyến bay"), 0, 0, 1, 1);
-    gtk_grid_attach(GTK_GRID(about_grid), about_tile("☺", "2. Nhập hành khách"), 1, 0, 1, 1);
-    gtk_grid_attach(GTK_GRID(about_grid), about_tile("▦", "3. Chọn ghế ngồi"), 0, 1, 1, 1);
-    gtk_grid_attach(GTK_GRID(about_grid), about_tile("✓", "4. Thanh toán, nhận vé"), 1, 1, 1, 1);
+    gtk_grid_attach(GTK_GRID(about_grid), about_tile("plane", "1. Tìm chuyến bay"), 0, 0, 1, 1);
+    gtk_grid_attach(GTK_GRID(about_grid), about_tile("users", "2. Nhập hành khách"), 1, 0, 1, 1);
+    gtk_grid_attach(GTK_GRID(about_grid), about_tile("seat", "3. Chọn ghế ngồi"), 0, 1, 1, 1);
+    gtk_grid_attach(GTK_GRID(about_grid), about_tile("card", "4. Thanh toán, nhận vé"), 1, 1, 1, 1);
     gtk_grid_attach(GTK_GRID(about_row), about_grid, 1, 0, 1, 1);
     gtk_box_append(GTK_BOX(page), about);
 

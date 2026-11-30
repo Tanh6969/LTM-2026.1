@@ -89,7 +89,7 @@ void step_flight_enter(App *app) {
     gtk_widget_set_valign(mid, GTK_ALIGN_CENTER);
     GtkWidget *dur_label = ui_label(dur, "muted");
     gtk_widget_set_halign(dur_label, GTK_ALIGN_CENTER);
-    GtkWidget *line = ui_label("────────────  ✈  ────────────", "flight-line");
+    GtkWidget *line = ui_label("─────────────  »  ─────────────", "flight-line");
     gtk_widget_set_halign(line, GTK_ALIGN_CENTER);
     GtkWidget *direct = ui_label("Bay thẳng", "muted");
     gtk_widget_set_halign(direct, GTK_ALIGN_CENTER);

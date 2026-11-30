@@ -491,7 +491,7 @@ GtkWidget *step_seats_new(App *app) {
     gtk_box_append(GTK_BOX(right), s3.picking);
     GtkWidget *plane = ui_card("cabin-frame", 8);
     gtk_widget_set_halign(plane, GTK_ALIGN_CENTER);
-    GtkWidget *nose = ui_label("✈  ĐẦU MÁY BAY", "cabin-head");
+    GtkWidget *nose = ui_label("ĐẦU MÁY BAY", "cabin-head");
     gtk_label_set_xalign(GTK_LABEL(nose), 0.5);
     gtk_box_append(GTK_BOX(plane), nose);
     s3.cabin = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);

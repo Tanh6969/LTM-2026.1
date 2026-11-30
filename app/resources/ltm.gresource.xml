@@ -47,5 +47,15 @@
     <file>icon-users.svg</file>
     <file>bg-map-2.png</file>
     <file>logo-white.png</file>
+    <file>icon-bell-lg.svg</file>
+    <file>icon-bell-white.svg</file>
+    <file>icon-bell.svg</file>
+    <file>icon-card-lg.svg</file>
+    <file>icon-plane-lg.svg</file>
+    <file>icon-search-white.svg</file>
+    <file>icon-search.svg</file>
+    <file>icon-seat-lg.svg</file>
+    <file>icon-ticket-lg.svg</file>
+    <file>icon-users-lg.svg</file>
   </gresource>
 </gresources>

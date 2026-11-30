@@ -73,7 +73,10 @@ static GtkWidget *build_header(App *app) {
 
     GtkWidget *account = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
     gtk_widget_set_valign(account, GTK_ALIGN_CENTER);
-    GtkWidget *search = ui_button("⌕", "header-search", G_CALLBACK(on_header_search), app);
+    GtkWidget *search = gtk_button_new();
+    gtk_widget_add_css_class(search, "header-search");
+    gtk_button_set_child(GTK_BUTTON(search), ui_icon("search", FALSE));
+    g_signal_connect(search, "clicked", G_CALLBACK(on_header_search), app);
     gtk_widget_set_tooltip_text(search, "Tìm chuyến bay");
     gtk_box_append(GTK_BOX(account), search);
 
