@@ -15,16 +15,17 @@ if exist "C:\msys64\ucrt64\bin\libgtk-4-1.dll" (
     exit /b 1
 )
 
-REM Thiet lap bien moi truong chi dinh chinh xac file video.mp4
-set "LTM_VIDEO=%~dp0frontend\public\video.mp4"
+REM Video nen cua trang chu nam trong app\assets
+set "LTM_VIDEO=%~dp0app\assets\video.mp4"
 
-cd /d "%~dp0client\gtk4\build"
+cd /d "%~dp0app\build"
 if not exist "ltm-flight.exe" (
-    echo [LOI] Khong tim thay file ltm-flight.exe!
+    echo [LOI] Khong tim thay app\build\ltm-flight.exe. Hay build truoc:
+    echo        cd app ^&^& meson setup build ^&^& meson compile -C build
     pause
     exit /b 1
 )
 
 echo Dang mo ung dung Desktop (LTM Flight)...
-start "" "%~dp0client\gtk4\build\ltm-flight.exe"
+start "" "%~dp0app\build\ltm-flight.exe"
 endlocal

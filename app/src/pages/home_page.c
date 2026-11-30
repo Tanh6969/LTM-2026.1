@@ -7,6 +7,7 @@
  */
 #include "pages/home_page.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #include "net/protocol.h"
@@ -101,6 +102,7 @@ static GtkWidget *airport_field(const char *title, const char *initial, GtkWidge
     GtkWidget *entry = gtk_entry_new();
     gtk_editable_set_text(GTK_EDITABLE(entry), initial);
     gtk_entry_set_has_frame(GTK_ENTRY(entry), FALSE);
+    gtk_editable_set_width_chars(GTK_EDITABLE(entry), 20); /* đủ cho "Ho Chi Minh City (SGN)" */
     gtk_widget_add_css_class(entry, "search-entry");
     gtk_box_append(GTK_BOX(content), entry);
 
@@ -190,9 +192,10 @@ void home_page_load_airports(App *app) {
 /* Ô chọn ngày (lịch trong popover)                                           */
 /* ========================================================================= */
 
+/* Ô ngày hiển thị dd/mm/yyyy như bản web; khi gửi server mới đổi sang YYYY-MM-DD. */
 static void on_calendar_day(GtkCalendar *calendar, gpointer entry) {
     GDateTime *day = gtk_calendar_get_date(calendar);
-    char *text = g_date_time_format(day, "%Y-%m-%d");
+    char *text = g_date_time_format(day, "%d/%m/%Y");
     gtk_editable_set_text(GTK_EDITABLE(entry), text);
     g_free(text);
     g_date_time_unref(day);
@@ -253,6 +256,18 @@ static gboolean valid_airport(App *app, const char *code) {
     return !app->airport_codes || g_hash_table_contains(app->airport_codes, code);
 }
 
+/* "05/12/2026" hoặc "2026-12-05" -> "2026-12-05" vào @p out. FALSE nếu không phải ngày hợp lệ. */
+static gboolean normalize_date(const char *text, char out[11]) {
+    int d = 0, m = 0, y = 0;
+    char tail;
+    if (sscanf(text, "%d/%d/%d%c", &d, &m, &y, &tail) != 3 &&
+        sscanf(text, "%d-%d-%d%c", &y, &m, &d, &tail) != 3)
+        return FALSE;
+    if (y < 1900 || !g_date_valid_dmy((GDateDay)d, (GDateMonth)m, (GDateYear)y)) return FALSE;
+    g_snprintf(out, 11, "%04d-%02d-%02d", y, m, d);
+    return TRUE;
+}
+
 /* Ngày YYYY-MM-DD hợp lệ và nằm trong [hôm nay, hôm nay + 1 năm]. */
 static gboolean valid_date(const char *text, GDateTime *not_before) {
     char *iso = g_strdup_printf("%sT00:00:00+07:00", text);
@@ -271,8 +286,10 @@ static void on_search_clicked(GtkWidget *widget, gpointer data) {
     App *app = data;
     char *from = airport_code(gtk_editable_get_text(GTK_EDITABLE(app->from)));
     char *to = airport_code(gtk_editable_get_text(GTK_EDITABLE(app->to)));
-    const char *date = gtk_editable_get_text(GTK_EDITABLE(app->date));
-    const char *return_date = gtk_editable_get_text(GTK_EDITABLE(app->return_date));
+    char date[11] = "", return_date[11] = "";
+    gboolean date_ok = normalize_date(gtk_editable_get_text(GTK_EDITABLE(app->date)), date);
+    const char *return_text = gtk_editable_get_text(GTK_EDITABLE(app->return_date));
+    gboolean return_ok = !*return_text || normalize_date(return_text, return_date);
     int adults = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(app->adults));
     int children = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(app->children));
     int infants = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(app->infants));
@@ -285,8 +302,8 @@ static void on_search_clicked(GtkWidget *widget, gpointer data) {
     if (!valid_airport(app, from)) error = "Điểm đi chưa hợp lệ. Hãy chọn sân bay trong danh sách.";
     else if (!valid_airport(app, to)) error = "Điểm đến chưa hợp lệ. Hãy chọn sân bay trong danh sách.";
     else if (strcmp(from, to) == 0) error = "Điểm đi và điểm đến phải khác nhau.";
-    else if (!valid_date(date, today)) error = "Ngày đi phải theo dạng YYYY-MM-DD, từ hôm nay đến 1 năm tới.";
-    else if (*return_date && (!valid_date(return_date, today) || strcmp(return_date, date) < 0))
+    else if (!date_ok || !valid_date(date, today)) error = "Ngày đi phải theo dạng DD/MM/YYYY, từ hôm nay đến 1 năm tới.";
+    else if (!return_ok || (*return_date && (!valid_date(return_date, today) || strcmp(return_date, date) < 0)))
         error = "Ngày về phải sau ngày đi (hoặc để trống).";
     else if (adults + children > 9) error = "Tối đa 9 hành khách có ghế (người lớn + trẻ em).";
     else if (infants > adults) error = "Mỗi em bé cần đi kèm một người lớn.";
@@ -342,92 +359,124 @@ static void on_show_suggestions(GtkButton *button, gpointer data) {
 /* Dựng giao diện                                                             */
 /* ========================================================================= */
 
+/* Một tab của thẻ tìm kiếm (giống TabsTrigger của bản web). */
+static GtkWidget *search_tab(const char *icon, const char *text, gboolean active) {
+    GtkWidget *tab = gtk_button_new();
+    gtk_widget_add_css_class(tab, "search-tab");
+    if (active) gtk_widget_add_css_class(tab, "is-active");
+    gtk_widget_set_hexpand(tab, TRUE);
+    GtkWidget *content = ui_icon_text(icon, active, text, "search-tab-label");
+    gtk_widget_set_halign(content, GTK_ALIGN_CENTER);
+    gtk_button_set_child(GTK_BUTTON(tab), content);
+    if (!active) {
+        gtk_widget_set_sensitive(tab, FALSE);
+        gtk_widget_set_tooltip_text(tab, "Chức năng đang phát triển.");
+    }
+    return tab;
+}
+
+/* Ô số lượng khách: nhãn + ô số có nút -/+. */
+static GtkWidget *counter(const char *label, const char *hint, int min, int max, int value, GtkWidget **out) {
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *caption = ui_label(label, "search-option-label");
+    gtk_label_set_wrap(GTK_LABEL(caption), FALSE);
+    gtk_widget_set_valign(caption, GTK_ALIGN_CENTER);
+    gtk_box_append(GTK_BOX(box), caption);
+    *out = gtk_spin_button_new_with_range(min, max, 1);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(*out), value);
+    gtk_widget_add_css_class(*out, "counter");
+    gtk_widget_set_valign(*out, GTK_ALIGN_CENTER);
+    gtk_box_append(GTK_BOX(box), *out);
+    gtk_widget_set_tooltip_text(box, hint);
+    return box;
+}
+
 static GtkWidget *search_card(App *app) {
-    GtkWidget *card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    GtkWidget *card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     gtk_widget_add_css_class(card, "search-card");
     gtk_widget_set_margin_top(card, 22);
 
     /* Tab: chỉ "Mua vé" hoạt động; hai tab còn lại chờ handler server. */
     GtkWidget *tabs = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     gtk_widget_add_css_class(tabs, "search-tabs");
-    GtkWidget *buy = gtk_button_new_with_label("✈  MUA VÉ");
-    gtk_widget_add_css_class(buy, "search-tab-active");
-    gtk_widget_set_hexpand(buy, TRUE);
-    gtk_box_append(GTK_BOX(tabs), buy);
-    const char *pending[] = {"▣  QUẢN LÝ ĐẶT VÉ", "◉  LÀM THỦ TỤC"};
-    for (gsize i = 0; i < G_N_ELEMENTS(pending); i++) {
-        GtkWidget *tab = gtk_button_new_with_label(pending[i]);
-        gtk_widget_add_css_class(tab, "search-tab-pending");
-        gtk_widget_set_hexpand(tab, TRUE);
-        gtk_widget_set_sensitive(tab, FALSE);
-        gtk_widget_set_tooltip_text(tab, "Chức năng đang phát triển.");
-        gtk_box_append(GTK_BOX(tabs), tab);
-    }
+    gtk_box_append(GTK_BOX(tabs), search_tab("plane", "MUA VÉ", TRUE));
+    gtk_box_append(GTK_BOX(tabs), search_tab("ticket", "QUẢN LÝ ĐẶT VÉ", FALSE));
+    gtk_box_append(GTK_BOX(tabs), search_tab("user-check", "LÀM THỦ TỤC", FALSE));
     gtk_box_append(GTK_BOX(card), tabs);
 
-    /* Hàng 1: Từ ⇄ Đến | Ngày đi | Ngày về | TÌM */
-    GtkWidget *form = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    /* Hàng chính: Từ ⇄ Đến | Ngày đi | TÌM CHUYẾN (giống lưới 5 cột của web) */
+    GtkWidget *form = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     gtk_widget_add_css_class(form, "search-form");
     gtk_box_append(GTK_BOX(form), airport_field("Từ", "Ha Noi (HAN)", &app->from, &home.from_list, &home.from_empty));
     GtkWidget *swap = gtk_button_new();
     gtk_widget_add_css_class(swap, "swap-button");
     gtk_button_set_child(GTK_BUTTON(swap), gtk_image_new_from_resource("/vn/ltm/flight/swap.svg"));
+    gtk_widget_set_valign(swap, GTK_ALIGN_CENTER);
     gtk_widget_set_tooltip_text(swap, "Đổi điểm đi và điểm đến");
     g_signal_connect(swap, "clicked", G_CALLBACK(on_swap_clicked), app);
     gtk_box_append(GTK_BOX(form), swap);
-    gtk_box_append(GTK_BOX(form), airport_field("Đến", "Ho Chi Minh City (SGN)", &app->to, &home.to_list, &home.to_empty));
+    GtkWidget *to_field = airport_field("Đến", "Ho Chi Minh City (SGN)", &app->to, &home.to_list, &home.to_empty);
+    gtk_box_append(GTK_BOX(form), to_field);
 
     GDateTime *now = g_date_time_new_now_local();
     GDateTime *tomorrow = g_date_time_add_days(now, 1);
     g_date_time_unref(now);
-    char *tomorrow_text = g_date_time_format(tomorrow, "%Y-%m-%d");
-    gtk_box_append(GTK_BOX(form), date_field("Ngày đi", tomorrow_text, "YYYY-MM-DD", &app->date));
-    gtk_box_append(GTK_BOX(form), date_field("Ngày về", "", "Không bắt buộc", &app->return_date));
+    char *tomorrow_text = g_date_time_format(tomorrow, "%d/%m/%Y");
+    GtkWidget *date = date_field("Ngày đi", tomorrow_text, "DD/MM/YYYY", &app->date);
+    gtk_widget_add_css_class(date, "search-field-date");
+    gtk_box_append(GTK_BOX(form), date);
+    /* App mới hỗ trợ một chiều nên ẩn ô "Ngày về" (web cũng chỉ hiện khi chọn Khứ hồi). */
+    GtkWidget *return_field = date_field("Ngày về", "", "DD/MM/YYYY", &app->return_date);
+    gtk_widget_set_visible(return_field, FALSE);
+    gtk_box_append(GTK_BOX(form), return_field);
     g_free(tomorrow_text);
     g_date_time_unref(tomorrow);
 
     GtkWidget *submit = gtk_button_new();
     gtk_widget_add_css_class(submit, "search-submit");
-    GtkWidget *submit_content = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 7);
+    GtkWidget *submit_content = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     gtk_widget_set_halign(submit_content, GTK_ALIGN_CENTER);
     gtk_box_append(GTK_BOX(submit_content), gtk_image_new_from_resource("/vn/ltm/flight/search.svg"));
-    gtk_box_append(GTK_BOX(submit_content), ui_label("TÌM CHUYẾN", NULL));
+    GtkWidget *submit_label = ui_label("TÌM CHUYẾN", NULL);
+    gtk_label_set_wrap(GTK_LABEL(submit_label), FALSE);
+    gtk_box_append(GTK_BOX(submit_content), submit_label);
     gtk_button_set_child(GTK_BUTTON(submit), submit_content);
     g_signal_connect(submit, "clicked", G_CALLBACK(on_search_clicked), app);
     gtk_box_append(GTK_BOX(form), submit);
     gtk_box_append(GTK_BOX(card), form);
 
-    /* Enter trong các ô cũng là tìm kiếm. */
+    /* Enter trong ô ngày cũng là tìm kiếm. */
     g_signal_connect(app->date, "activate", G_CALLBACK(on_search_clicked), app);
     g_signal_connect(app->return_date, "activate", G_CALLBACK(on_search_clicked), app);
 
-    /* Hàng 2: số khách + hạng ghế */
-    GtkWidget *options = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+    /* Hàng phụ: loại hành trình (viên thuốc như web) + số khách + hạng ghế */
+    GtkWidget *options = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 18);
     gtk_widget_add_css_class(options, "search-options");
-    struct { const char *label; const char *hint; int min, max, value; GtkWidget **out; } spins[] = {
-        {"Người lớn", "Từ 12 tuổi", 1, 9, 1, &app->adults},
-        {"Trẻ em", "2–11 tuổi", 0, 8, 0, &app->children},
-        {"Em bé", "Dưới 2 tuổi, ngồi cùng người lớn", 0, 9, 0, &app->infants},
-    };
-    for (gsize i = 0; i < G_N_ELEMENTS(spins); i++) {
-        GtkWidget *caption = ui_label(spins[i].label, "search-caption");
-        gtk_widget_set_valign(caption, GTK_ALIGN_CENTER);
-        gtk_widget_set_tooltip_text(caption, spins[i].hint);
-        gtk_box_append(GTK_BOX(options), caption);
-        *spins[i].out = gtk_spin_button_new_with_range(spins[i].min, spins[i].max, 1);
-        gtk_spin_button_set_value(GTK_SPIN_BUTTON(*spins[i].out), spins[i].value);
-        gtk_widget_set_tooltip_text(*spins[i].out, spins[i].hint);
-        gtk_box_append(GTK_BOX(options), *spins[i].out);
-    }
-    GtkWidget *class_caption = ui_label("Hạng ghế", "search-caption");
+    GtkWidget *trips = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *one_way = ui_label("Một chiều", "trip-pill");
+    gtk_widget_add_css_class(one_way, "is-active");
+    GtkWidget *round_trip = ui_label("Khứ hồi", "trip-pill");
+    gtk_widget_set_tooltip_text(round_trip, "Đặt vé khứ hồi sẽ có ở phiên bản sau.");
+    gtk_box_append(GTK_BOX(trips), one_way);
+    gtk_box_append(GTK_BOX(trips), round_trip);
+    gtk_box_append(GTK_BOX(options), trips);
+
+    gtk_box_append(GTK_BOX(options), counter("Người lớn", "Từ 12 tuổi", 1, 9, 1, &app->adults));
+    gtk_box_append(GTK_BOX(options), counter("Trẻ em", "Từ 2 đến 11 tuổi", 0, 8, 0, &app->children));
+    gtk_box_append(GTK_BOX(options), counter("Em bé", "Dưới 2 tuổi, ngồi cùng người lớn", 0, 9, 0, &app->infants));
+
+    GtkWidget *class_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *class_caption = ui_label("Hạng ghế", "search-option-label");
+    gtk_label_set_wrap(GTK_LABEL(class_caption), FALSE);
     gtk_widget_set_valign(class_caption, GTK_ALIGN_CENTER);
-    gtk_box_append(GTK_BOX(options), class_caption);
+    gtk_box_append(GTK_BOX(class_box), class_caption);
     /* Thứ tự mục phải khớp CLASS_CODES trong home_page_selected_class(). */
     app->flight_class = gtk_drop_down_new_from_strings(
         (const char *const[]){"Phổ thông", "Thương gia", "Hạng nhất", NULL});
-    gtk_box_append(GTK_BOX(options), app->flight_class);
-    gtk_box_append(GTK_BOX(options), ui_spacer());
-    gtk_box_append(GTK_BOX(options), ui_label("◉  Một chiều", "trip-type"));
+    gtk_widget_add_css_class(app->flight_class, "form-dropdown");
+    gtk_widget_set_valign(app->flight_class, GTK_ALIGN_CENTER);
+    gtk_box_append(GTK_BOX(class_box), app->flight_class);
+    gtk_box_append(GTK_BOX(options), class_box);
     gtk_box_append(GTK_BOX(card), options);
 
     home.search_error = ui_label("", "form-error");
@@ -532,6 +581,61 @@ static GtkWidget *about_tile(const char *symbol, const char *title) {
     gtk_box_append(GTK_BOX(tile), ui_label(symbol, "about-icon"));
     gtk_box_append(GTK_BOX(tile), ui_label(title, "about-tile-title"));
     return tile;
+}
+
+/* Cột chữ trong footer: tiêu đề trắng + danh sách dòng xám. */
+static GtkWidget *footer_column(const char *title, const char *const *items) {
+    GtkWidget *col = gtk_box_new(GTK_ORIENTATION_VERTICAL, 14);
+    gtk_widget_set_hexpand(col, TRUE);
+    gtk_box_append(GTK_BOX(col), ui_label(title, "footer-title"));
+    for (int i = 0; items[i]; i++) gtk_box_append(GTK_BOX(col), ui_label(items[i], "footer-link"));
+    return col;
+}
+
+/* Footer giống bản web: nền tối có bản đồ mờ, logo trắng, liên hệ và các cột liên kết. */
+static GtkWidget *footer_section(void) {
+    GtkWidget *footer = gtk_overlay_new();
+    gtk_widget_add_css_class(footer, "footer");
+    GtkWidget *map = ui_picture("bg-map-2.png");
+    gtk_picture_set_content_fit(GTK_PICTURE(map), GTK_CONTENT_FIT_CONTAIN);
+    gtk_widget_set_opacity(map, 0.35);
+    gtk_overlay_set_child(GTK_OVERLAY(footer), map);
+
+    GtkWidget *body = gtk_box_new(GTK_ORIENTATION_VERTICAL, 24);
+    gtk_widget_add_css_class(body, "footer-body");
+    gtk_overlay_add_overlay(GTK_OVERLAY(footer), body);
+    gtk_overlay_set_measure_overlay(GTK_OVERLAY(footer), body, TRUE); /* chiều cao footer theo nội dung */
+
+    GtkWidget *columns = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 48);
+    GtkWidget *brand = gtk_box_new(GTK_ORIENTATION_VERTICAL, 14);
+    gtk_widget_set_hexpand(brand, TRUE);
+    GtkWidget *logo = ui_picture("logo-white.png");
+    gtk_picture_set_content_fit(GTK_PICTURE(logo), GTK_CONTENT_FIT_CONTAIN);
+    gtk_widget_set_size_request(logo, 150, 48);
+    gtk_widget_set_halign(logo, GTK_ALIGN_START);
+    gtk_box_append(GTK_BOX(brand), logo);
+    gtk_box_append(GTK_BOX(brand), ui_label("Đặt vé máy bay nhanh chóng, an toàn với hệ thống kết nối trực tiếp tới server qua TCP.", "footer-link"));
+    gtk_box_append(GTK_BOX(brand), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
+    gtk_box_append(GTK_BOX(brand), ui_icon_text("phone", FALSE, "+84 123 456 789", "footer-link"));
+    gtk_box_append(GTK_BOX(brand), ui_icon_text("mail", FALSE, "qairline-support@qairline.website", "footer-link"));
+    GtkWidget *address = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_box_append(GTK_BOX(address), gtk_image_new_from_resource("/vn/ltm/flight/pin.svg"));
+    gtk_box_append(GTK_BOX(address), ui_label("Số 1 Đại Cồ Việt, Hai Bà Trưng, Hà Nội", "footer-link"));
+    gtk_box_append(GTK_BOX(brand), address);
+    gtk_box_append(GTK_BOX(columns), brand);
+
+    gtk_box_append(GTK_BOX(columns), footer_column("Công ty",
+        (const char *const[]){"Về chúng tôi", "Blog cộng đồng", "Phần thưởng", "Liên hệ", NULL}));
+    gtk_box_append(GTK_BOX(columns), footer_column("Khám phá",
+        (const char *const[]){"Tài khoản", "Chính sách bảo mật", "Đối tác của chúng tôi", "Sự kiện", NULL}));
+    gtk_box_append(GTK_BOX(columns), footer_column("Hỗ trợ",
+        (const char *const[]){"Hướng dẫn đặt vé", "Điều kiện vé", "Hành lý", "Câu hỏi thường gặp", NULL}));
+    gtk_box_append(GTK_BOX(body), columns);
+
+    GtkWidget *copyright = ui_label("© 2026 QAirline · Nhóm 7 · Lập trình mạng", "footer-copyright");
+    gtk_label_set_xalign(GTK_LABEL(copyright), 0.5);
+    gtk_box_append(GTK_BOX(body), copyright);
+    return footer;
 }
 
 GtkWidget *home_page_new(App *app) {
@@ -641,5 +745,6 @@ GtkWidget *home_page_new(App *app) {
     gtk_box_append(GTK_BOX(partners), logos);
     gtk_box_append(GTK_BOX(page), partners);
 
+    gtk_box_append(GTK_BOX(page), footer_section());
     return home.scroll;
 }

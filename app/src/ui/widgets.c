@@ -68,6 +68,24 @@ GtkWidget *ui_picture(const char *resource_name) {
     return picture;
 }
 
+GtkWidget *ui_icon(const char *name, gboolean white) {
+    char *path = g_strdup_printf("/vn/ltm/flight/icon-%s%s.svg", name, white ? "-white" : "");
+    GtkWidget *image = gtk_image_new_from_resource(path);
+    gtk_widget_set_valign(image, GTK_ALIGN_CENTER);
+    g_free(path);
+    return image;
+}
+
+GtkWidget *ui_icon_text(const char *icon, gboolean white, const char *text, const char *css_class) {
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_box_append(GTK_BOX(box), ui_icon(icon, white));
+    GtkWidget *label = ui_label(text, css_class);
+    gtk_label_set_wrap(GTK_LABEL(label), FALSE);
+    gtk_widget_set_valign(label, GTK_ALIGN_CENTER);
+    gtk_box_append(GTK_BOX(box), label);
+    return box;
+}
+
 void ui_clear_box(GtkWidget *box) {
     GtkWidget *child;
     while ((child = gtk_widget_get_first_child(box)) != NULL)

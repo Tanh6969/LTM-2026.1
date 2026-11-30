@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gresources>
+  <gresource prefix="/vn/ltm/flight">
+    <file>style.css</file>
+    <file>logo.png</file>
+    <file>bg-1.jpg</file>
+    <file>tours_background.jpg</file>
+    <file>clouds-background.jpg</file>
+    <file>golden_bridge.jpg</file>
+    <file>phu-quoc.jpg</file>
+    <file>quy-nhon.jpg</file>
+    <file>bangkok.jpg</file>
+    <file>image-6.jpg</file>
+    <file>vietnam_airline.png</file>
+    <file>vietjet.png</file>
+    <file>china_airline.png</file>
+    <file>hongkong_airline.png</file>
+    <file>pin.svg</file>
+    <file>calendar.svg</file>
+    <file>search.svg</file>
+    <file>swap.svg</file>
+    <file>icon-card-white.svg</file>
+    <file>icon-card.svg</file>
+    <file>icon-chevrons-right-white.svg</file>
+    <file>icon-chevrons-right.svg</file>
+    <file>icon-clock-white.svg</file>
+    <file>icon-clock.svg</file>
+    <file>icon-info-white.svg</file>
+    <file>icon-info.svg</file>
+    <file>icon-luggage-white.svg</file>
+    <file>icon-luggage.svg</file>
+    <file>icon-mail-white.svg</file>
+    <file>icon-mail.svg</file>
+    <file>icon-phone-white.svg</file>
+    <file>icon-phone.svg</file>
+    <file>icon-plane-white.svg</file>
+    <file>icon-plane.svg</file>
+    <file>icon-refresh-white.svg</file>
+    <file>icon-refresh.svg</file>
+    <file>icon-seat-white.svg</file>
+    <file>icon-seat.svg</file>
+    <file>icon-ticket-white.svg</file>
+    <file>icon-ticket.svg</file>
+    <file>icon-user-check-white.svg</file>
+    <file>icon-user-check.svg</file>
+    <file>icon-users-white.svg</file>
+    <file>icon-users.svg</file>
+    <file>bg-map-2.png</file>
+    <file>logo-white.png</file>
+  </gresource>
+</gresources>

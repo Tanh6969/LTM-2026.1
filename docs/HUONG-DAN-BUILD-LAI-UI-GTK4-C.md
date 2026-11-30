@@ -2,16 +2,18 @@
 
 > Áp dụng cho phương án [GTK4 + C của nhóm 7](KE-HOACH-GTK4-C.md), ngày 13/11/2026. Đây là hướng dẫn **viết lại giao diện**, không phải lệnh chuyển đổi tự động React → GTK4. App GTK4 là client Windows; TCP client/server đều viết C, Go giữ nghiệp vụ, PostgreSQL giữ dữ liệu.
 
+> **Trạng thái 30/11/2026:** đây là hướng dẫn thiết kế ban đầu, nguyên tắc vẫn đúng. Khi triển khai, nhóm dựng widget trực tiếp bằng C thay cho file `.ui`/`service/` đề xuất ở mục 4–5; cấu trúc thật xem [app/README.md](../app/README.md). Các luồng 6.1–6.4 đã có trong `app/`; danh sách message đã đăng ký xem [BRIDGE-PROTOCOL.md](BRIDGE-PROTOCOL.md) mục 4.
+
 ## 1. Mục tiêu và nguyên tắc
 
-- Dùng `frontend/` hiện tại làm **tham chiếu nội dung, ảnh, màu, hành trình thao tác**. JSX, Tailwind, Radix, Next shims và React hooks không chạy trong bản GTK4.
+- Dùng `web/` hiện tại làm **tham chiếu nội dung, ảnh, màu, hành trình thao tác**. JSX, Tailwind, Radix, Next shims và React hooks không chạy trong bản GTK4.
 - Mỗi màn có ba phần: `*.ui` (cấu trúc widget), `*_controller.c` (sự kiện và state hiển thị), `service/*.c` (gọi TCP client C). Controller không gọi `send()`/`recv()` trực tiếp.
 - Dựng UI với dữ liệu mẫu **chỉ để kiểm bố cục**; một màn chỉ được đánh dấu hoàn thành khi nhận dữ liệu thật qua `client C → server C → Go → PostgreSQL`. Không dùng dữ liệu giả ngầm khi backend lỗi.
 - GTK4 chạy UI trên main thread; socket và parse phản hồi chạy ngoài main thread. Đưa kết quả về main context trước khi thay widget. [GTK threading](https://docs.gtk.org/gtk4/section-threading.html).
 
 ## 2. Kiểm kê màn hiện có và bản GTK4 tương ứng
 
-`frontend/src/App.jsx` đang định tuyến các trang dưới đây; `frontend/src/layouts/MainLayout.jsx` gắn navbar/footer. Chuyển thành một cửa sổ chính với header, vùng nội dung và trạng thái kết nối. `GtkStack` thay việc chuyển trang theo URL. [GtkStack](https://docs.gtk.org/gtk4/class.Stack.html).
+`web/src/App.jsx` đang định tuyến các trang dưới đây; `web/src/layouts/MainLayout.jsx` gắn navbar/footer. Chuyển thành một cửa sổ chính với header, vùng nội dung và trạng thái kết nối. `GtkStack` thay việc chuyển trang theo URL. [GtkStack](https://docs.gtk.org/gtk4/class.Stack.html).
 
 | Trang/component web | Màn GTK4 cần dựng | Widget gợi ý | Nguồn dữ liệu/trạng thái |
 |---|---|---|---|
@@ -30,10 +32,10 @@ Trang `pages/confirm/index.jsx` có tồn tại nhưng chưa được đăng ký
 
 ## 3. Chuẩn bị dự án UI
 
-Đặt client mới ở `client/gtk4/`, không sửa trực tiếp cây JSX. Trong **MSYS2 UCRT64** trên Windows, cài GTK4 và GCC theo [hướng dẫn GTK cho Windows](https://www.gtk.org/docs/installations/windows); dùng Meson/Ninja và `pkg-config` cùng môi trường UCRT64. Build liên kết GTK4 và `Ws2_32` cho Winsock. Tránh trộn thư viện UCRT64 với MSYS/MinGW khác.
+Đặt client mới ở `app/`, không sửa trực tiếp cây JSX. Trong **MSYS2 UCRT64** trên Windows, cài GTK4 và GCC theo [hướng dẫn GTK cho Windows](https://www.gtk.org/docs/installations/windows); dùng Meson/Ninja và `pkg-config` cùng môi trường UCRT64. Build liên kết GTK4 và `Ws2_32` cho Winsock. Tránh trộn thư viện UCRT64 với MSYS/MinGW khác.
 
 ```text
-client/gtk4/
+app/
   meson.build
   src/main.c
   src/app_state.h, src/app_state.c
@@ -87,7 +89,7 @@ Nút GTK → controller đọc/kiểm tra input → service tạo request
 
 API service nên có dạng bất đồng bộ, ví dụ `flight_service_search_async(input, callback, user_data)`; callback nhận dữ liệu đã parse hoặc lỗi gồm `status/message/field`. Controller không biết header/CRC hay cổng mạng. Client TCP phải ghép response bằng `req_id` và xử lý push riêng; khi mất kết nối, màn hiện `ConnectionBadge` và request đang chờ hoàn tất bằng lỗi rõ ràng. Không để `recv()` chạy trong callback nút bấm vì sẽ làm đóng băng giao diện.
 
-Các message Go bridge hiện đăng ký là `SYS_HEALTH`, `AUTH_REGISTER`, `AUTH_LOGIN`, `AUTH_LOGOUT`, `AUTH_TOKEN`, `FLIGHT_SEARCH`, `FLIGHT_GET`, `FLIGHT_LIST`. Màn booking/ticket/profile chỉ nối dữ liệu thật **sau khi** handler tương ứng được bổ sung. Với auth, chốt `AUTH_TOKEN` hiện có hay `AUTH_RESUME` theo bảng nhóm trước khi viết logic giữ phiên.
+Danh sách message Go đã đăng ký luôn lấy theo [BRIDGE-PROTOCOL.md](BRIDGE-PROTOCOL.md) mục 4 (phiên dùng `AUTH_RESUME` + bảng `Sessions`). Màn nào chỉ nối dữ liệu thật **sau khi** handler tương ứng đã có; không dựng màn trả dữ liệu giả.
 
 ## 6. Hướng dẫn dựng từng luồng
 
@@ -105,9 +107,9 @@ Các message Go bridge hiện đăng ký là `SYS_HEALTH`, `AUTH_REGISTER`, `AUT
 
 ### 6.3. Tìm chuyến và chi tiết
 
-1. Dựng form điểm đi/đến, ngày, số khách, hạng ghế. Hiện handler Go `FLIGHT_SEARCH` mới nhận `departureCity`, `arrivalCity`, `flightDate`; UI thêm các trường còn lại thì phải đồng thời sửa contract và Go. Không hiển thị bộ lọc như đã áp dụng nếu server chưa xử lý.
+1. Dựng form điểm đi/đến, ngày, số khách, hạng ghế. `FLIGHT_SEARCH` nhận đủ `departureCity`, `arrivalCity`, `flightDate`, `class`, `adults`, `children`, `infants`. Không hiển thị bộ lọc như đã áp dụng nếu server chưa xử lý.
 2. Khi gửi request: hiện spinner; kết quả rỗng có `EmptyState`; lỗi kết nối có nút Thử lại. Render kết quả bằng `FlightRow` có giá, giờ, hãng, hạng theo response thật.
-3. Chọn dòng → `FLIGHT_GET` → chi tiết. So sánh giá/hãng là bước sau khi backend có dữ liệu và message phù hợp.
+3. Nút "Chọn chuyến" mở bước 1 của luồng đặt vé (dữ liệu chi tiết lấy từ `SEAT_MAP_GET`); `FLIGHT_GET` không còn được đăng ký. So sánh dùng `FLIGHT_COMPARE`.
 
 ### 6.4. Đặt chỗ, ghế, thanh toán giả lập
 
@@ -120,14 +122,14 @@ Các message Go bridge hiện đăng ký là `SYS_HEALTH`, `AUTH_REGISTER`, `AUT
 
 1. Màn vé hiển thị danh sách/tra cứu bằng PNR và thông tin xác minh, chi tiết vé, trạng thái chuyến và hủy nếu backend đã có handler. PDF/QR/đổi vé là phần mở rộng sau MVP.
 2. Màn tài khoản dùng các form hồ sơ, lịch sử, đổi mật khẩu chỉ khi Go bridge có message tương ứng.
-3. Thông báo realtime: client C nhận frame push ở worker → chuyển về main context → cập nhật danh sách/nhãn trong UI. C gateway hiện chưa hoàn thiện push nên đây là việc cần làm ở server, không chỉ UI.
+3. Thông báo realtime: client C nhận frame push ở worker → chuyển về main context → cập nhật danh sách/nhãn trong UI. Đường push đã chạy (`SEAT_MAP_CHANGED`); thông báo thay đổi chuyến bay còn thiếu ở phía Go.
 
 ## 7. Quy tắc thiết kế giao diện
 
 - Giữ nhãn tiếng Việt rõ, thứ tự tab hợp lý, `GtkLabel` liên kết trường nhập, focus hiển thị được; dùng bàn phím để hoàn thành form và kích hoạt nút chính.
 - Mỗi request có 4 trạng thái nhìn thấy: **chưa gửi**, **đang xử lý**, **thành công/rỗng**, **lỗi**. Tránh spinner chạy mãi khi mất mạng.
 - Dùng kích thước cửa sổ mặc định phù hợp laptop, hỗ trợ resize; danh sách dài đặt trong `GtkScrolledWindow`.
-- Dùng ảnh từ `frontend/public` hoặc `frontend/src/assets` nếu giấy phép/định dạng phù hợp; nén và gắn bằng GResource. Không phụ thuộc đường dẫn tuyệt đối trên máy lập trình.
+- Dùng ảnh từ `web/public` hoặc `web/src/assets` nếu giấy phép/định dạng phù hợp; nén và gắn bằng GResource. Không phụ thuộc đường dẫn tuyệt đối trên máy lập trình.
 - Không sao chép bố cục marketing của trang chủ web một cách máy móc. App desktop nên ưu tiên form tìm chuyến và đường đi tới vé đã đặt; các phần tin tức/đánh giá chỉ làm khi còn phạm vi.
 
 ## 8. Thứ tự bàn giao UI

@@ -186,52 +186,6 @@ headerbar {
     font-weight: 800;
 }
 
-.search-card {
-    background: #ffffff;
-    border-radius: 12px;
-    box-shadow: 0 10px 32px rgba(15, 23, 42, 0.18);
-}
-
-.search-tabs {
-    background: #f2f3f5;
-    border-radius: 10px 10px 0 0;
-}
-
-.search-tabs button {
-    border: 0;
-    border-radius: 9px 9px 0 0;
-    box-shadow: none;
-    font-size: 13px;
-    font-weight: 800;
-    min-height: 55px;
-}
-
-.search-tab-active {
-    background: #e8604c;
-    color: white;
-}
-
-.search-tab-active:hover {
-    background: #d34833;
-    color: white;
-}
-
-.search-tab-pending {
-    background: #f2f3f5;
-    color: #475569;
-}
-
-.search-form {
-    padding: 6px 8px;
-}
-
-.search-field {
-    background: white;
-    border-right: 1px solid #e5e7eb;
-    min-height: 95px;
-    padding: 12px 9px;
-}
-
 .search-caption {
     color: #718096;
     font-size: 13px;
@@ -263,34 +217,6 @@ headerbar {
 
 .swap-button:hover {
     background: #fff2ed;
-}
-
-.search-submit {
-    background: #e8604c;
-    border: 0;
-    border-radius: 0 9px 9px 0;
-    box-shadow: none;
-    color: white;
-    font-size: 14px;
-    font-weight: 800;
-    min-width: 150px;
-    padding: 12px;
-}
-
-.search-submit:hover {
-    background: #d34833;
-    color: white;
-}
-
-.search-footer {
-    border-top: 1px solid #edf0f3;
-    padding: 3px 17px;
-}
-
-.trip-type {
-    color: #d34833;
-    font-size: 13px;
-    font-weight: 700;
 }
 
 .text-button {
@@ -734,20 +660,10 @@ headerbar {
 .chip-warning { background: #fffbeb; color: #b45309; }
 .chip-muted { background: #f1f5f9; color: #64748b; }
 
-/* Form tìm kiếm ở trang chủ */
-.search-options { border-top: 1px solid #edf0f3; padding: 10px 18px; }
-.search-options spinbutton { min-height: 34px; }
-.search-error { padding: 0 18px 12px; }
-
 /* ==========================================================================
    Trang kết quả tìm kiếm
    ========================================================================== */
-.search-summary {
-    background: white; border: 1px solid #e9edf2; border-radius: 12px; padding: 12px 18px;
-}
-.search-summary-text { color: #182436; font-size: 15px; font-weight: 700; }
 .filter-card { background: white; border: 1px solid #e9edf2; border-radius: 14px; padding: 18px; }
-.flight-time { color: #182436; font-size: 22px; font-weight: 800; }
 .flight-line { color: #cbd5e1; font-weight: 700; }
 .flight-badge { color: #047857; font-size: 12px; font-weight: 800; }
 .seats-low { color: #dc2626; font-size: 12px; font-weight: 700; }
@@ -853,18 +769,131 @@ headerbar {
     background: #fff7ed; border: 2px dashed #fb923c; border-radius: 10px; color: #c2410c;
     font-size: 30px; font-weight: 800; letter-spacing: 6px; padding: 6px 22px;
 }
-.boarding-pass {
-    background: white; border: 1px solid #e2e8f0; border-radius: 16px;
-    box-shadow: 0 6px 20px rgba(20, 40, 60, 0.07);
-}
-.pass-main { padding: 18px 22px; }
-.pass-brand { color: #e8604c; font-size: 12px; font-weight: 800; letter-spacing: 1px; }
-.pass-pnr { color: #c2410c; font-weight: 800; letter-spacing: 1px; }
-.pass-name { color: #182436; font-size: 18px; font-weight: 800; }
-.pass-code { color: #182436; font-size: 28px; font-weight: 800; }
-.pass-time { color: #475569; font-weight: 700; }
-.pass-notice { color: #64748b; font-size: 12px; }
-.pass-stub { background: #fff7f5; border-left: 2px dashed #fdba74; border-radius: 0 16px 16px 0; padding: 18px; }
-.pass-seat { color: #e8604c; font-size: 32px; font-weight: 800; }
-.pass-ticket-code { color: #334155; font-family: monospace; font-weight: 700; }
 .booking-pnr { color: #182436; font-size: 20px; font-weight: 800; letter-spacing: 2px; }
+
+/* ==========================================================================
+   Giao diện theo bản web QAirline (web/src): màu cam #e8604c, xanh ngọc #0f766e
+   ========================================================================== */
+
+/* Nút chọn / ô đánh dấu: màu cam thay màu xanh mặc định của GTK */
+checkbutton check:checked,
+checkbutton radio:checked {
+    background-color: #e8604c;
+    border-color: #e8604c;
+    color: white;
+}
+.form-dropdown > button,
+dropdown.form-dropdown > button {
+    background-color: white; background-image: none; border: 1px solid #dce3eb;
+    border-radius: 8px; box-shadow: none; min-height: 38px; padding: 0 12px;
+}
+spinbutton.counter {
+    background-color: white; border: 1px solid #dce3eb; border-radius: 8px; min-height: 36px;
+}
+spinbutton.counter > text { min-width: 34px; font-weight: 700; }
+spinbutton.counter > button {
+    background-color: transparent; background-image: none; border: 0; box-shadow: none; color: #e8604c;
+}
+spinbutton.counter > button:hover { background-color: #fff1ee; }
+
+/* ---- Thẻ tìm kiếm ở trang chủ (SearchFlightsForm + FlightBookingTabs) ---- */
+.search-card {
+    background-color: white; border-radius: 12px; padding: 12px;
+    box-shadow: 0 10px 30px rgba(15, 23, 42, 0.25);
+}
+.search-tabs { background-color: #f2f3f5; border-radius: 10px; padding: 0; }
+.search-tab {
+    background-color: transparent; background-image: none; border: 0; border-radius: 10px;
+    box-shadow: none; min-height: 54px; padding: 0 12px;
+}
+.search-tab:hover { background-color: #e8e9ec; }
+.search-tab.is-active,
+.search-tab.is-active:hover { background-color: #e8604c; }
+.search-tab-label { color: #334155; font-size: 13px; font-weight: 800; }
+.search-tab.is-active .search-tab-label { color: white; }
+.search-tab:disabled .search-tab-label { color: #334155; }
+.search-tab:disabled image { -gtk-icon-filter: none; }
+.search-form { padding: 0; }
+.search-field { min-height: 86px; padding: 8px 14px; }
+.search-field-date { border-left: 1px solid #e5e7eb; }
+.search-caption { color: #6b7280; font-size: 13px; }
+.search-entry { background: transparent; border: 0; box-shadow: none; color: #111827; font-size: 15px; font-weight: 700; min-height: 26px; padding: 0; }
+.search-entry:focus { border: 0; box-shadow: none; }
+.search-submit {
+    background-color: #e8604c; background-image: none; border: 0; border-radius: 0 10px 10px 0;
+    box-shadow: none; color: white; font-size: 14px; font-weight: 700; min-width: 170px; padding: 0 18px;
+}
+.search-submit:hover { background-color: #d34833; box-shadow: 0 6px 16px rgba(232, 96, 76, 0.45); }
+.search-submit label { color: white; }
+.search-options { border-top: 1px solid #eef0f3; padding: 12px 6px 4px; }
+.search-option-label { color: #6b7280; }
+.trip-pill { background-color: #e5e7eb; border-radius: 6px; color: #334155; font-weight: 600; padding: 7px 16px; }
+.trip-pill.is-active { background-color: #e8604c; color: white; }
+.search-error { padding: 0 8px 4px; }
+
+/* ---- Footer (giống web/src/components/footer.jsx) ---- */
+.footer { background-color: #313041; }
+.footer-body { padding: 56px 72px 26px; }
+.footer-title { color: white; font-size: 19px; font-weight: 800; }
+.footer-link { color: #a9a8b6; font-size: 14px; }
+.footer separator { background-color: rgba(169, 168, 182, 0.45); min-height: 1px; }
+.footer-copyright { color: #7d7c8c; font-size: 13px; border-top: 1px solid rgba(169, 168, 182, 0.25); padding-top: 18px; }
+
+/* ---- Trang kết quả (FlightHeader + FlightSideFilter + FlightCard) ---- */
+.page-banner { background-color: #192433; }
+.page-banner-scrim { background-color: rgba(0, 0, 0, 0.32); }
+.page-banner-title { color: white; font-size: 34px; font-weight: 800; }
+.page-banner-subtitle { color: #f1f5f9; font-size: 16px; }
+.trip-bar {
+    background-color: white; border-top: 2px solid #e8604c; padding: 14px 48px;
+    box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+}
+.bar-route { color: #111827; font-size: 16px; font-weight: 800; }
+.bar-cities { color: #6b7280; font-size: 13px; }
+.bar-caption { color: #6b7280; font-size: 12px; }
+.bar-value { color: #111827; font-weight: 700; }
+.results-body { padding: 24px 48px 40px; background-color: #f9fafb; }
+.filter-card { background-color: white; border: 1px solid #e5e7eb; border-radius: 12px; padding: 18px; }
+.filter-title { color: #111827; font-size: 18px; font-weight: 700; }
+.filter-label { color: #111827; font-weight: 600; }
+.results-list row {
+    background-color: white; border: 1px solid #e5e7eb; border-radius: 12px;
+    margin-bottom: 14px; padding: 18px 20px; box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+}
+.results-list row:hover { background-color: white; border-color: #fdba74; }
+.flight-time { color: #111827; font-size: 24px; font-weight: 800; }
+.flight-code { color: #6b7280; font-size: 13px; }
+.flight-meta { color: #4b5563; font-size: 13px; }
+.flight-airline { color: #334155; font-weight: 700; }
+.fare-button {
+    background-color: #0f766e; background-image: none; border: 0; border-radius: 8px;
+    box-shadow: none; min-height: 58px; padding: 8px 14px; margin: 9px 9px 0 0;
+}
+.fare-button:hover { background-color: #115e59; }
+.fare-class { color: white; font-weight: 700; }
+.fare-price { color: white; font-size: 15px; }
+.seats-badge {
+    background-color: #e8604c; border-radius: 999px; color: white;
+    font-size: 11px; font-weight: 700; padding: 2px 8px;
+}
+
+/* ---- Thẻ lên máy bay (giống ModernFlightTicket của web) ---- */
+.boarding-pass {
+    background-color: white; border-radius: 14px;
+    box-shadow: 0 12px 28px rgba(220, 38, 38, 0.22);
+}
+.pass-top { background-image: linear-gradient(135deg, #f87171, #dc2626); padding: 22px 26px; }
+.pass-brand { color: white; font-size: 22px; font-weight: 800; }
+.pass-caption { color: rgba(255, 255, 255, 0.78); font-size: 11px; font-weight: 700; letter-spacing: 1px; }
+.pass-value { color: white; font-size: 16px; font-weight: 700; }
+.pass-bottom { background-color: white; padding: 18px 26px; }
+.pass-footer-caption { color: #71717a; font-size: 11px; font-weight: 700; letter-spacing: 1px; }
+.pass-footer-value { color: #27272a; font-size: 20px; font-weight: 800; letter-spacing: 2px; }
+.pass-footer-seat { color: #27272a; font-size: 26px; font-weight: 800; }
+.pass-footer-code { color: #27272a; font-family: monospace; font-size: 14px; font-weight: 700; }
+
+/* ---- Nút chính: bỏ hiệu ứng mặc định của theme GTK ---- */
+.primary-button, .secondary-button, .text-button, .nav-link, .header-btn-login, .header-btn-signup {
+    background-image: none;
+}
+.secondary-button { box-shadow: none; }

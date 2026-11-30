@@ -34,6 +34,15 @@ GtkWidget *ui_key_value(const char *key, const char *value, const char *value_cs
 /** Ảnh nhúng trong GResource (/vn/ltm/flight/<tên file>), phủ kín khung. */
 GtkWidget *ui_picture(const char *resource_name);
 
+/**
+ * @brief Icon nét vẽ trong resources/icon-<name>.svg (vd "plane", "clock", "users").
+ * @param white TRUE = bản màu trắng (đặt trên nền cam), FALSE = bản màu cam.
+ */
+GtkWidget *ui_icon(const char *name, gboolean white);
+
+/** Hộp ngang "icon + chữ", dùng làm nội dung nút hoặc dòng thông tin. */
+GtkWidget *ui_icon_text(const char *icon, gboolean white, const char *text, const char *css_class);
+
 /** Xóa toàn bộ con của một GtkBox. */
 void ui_clear_box(GtkWidget *box);
 

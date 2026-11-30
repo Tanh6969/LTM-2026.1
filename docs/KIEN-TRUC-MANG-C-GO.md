@@ -240,7 +240,7 @@ backend/
 │   └── infra/bridge/           # listener nội bộ nhận từ C (thay infra/api của Gin)
 └── db/                         # schema, migration, query (đã có)
 
-frontend/src/
+web/src/
 ├── net/
 │   ├── socketClient.js         # kết nối WebSocket, encode/decode frame, retry/timeout/RESUME
 │   └── protocol.js             # các type và cấu trúc message dùng ở browser
@@ -380,7 +380,7 @@ Lộ trình đầy đủ theo chức năng (giai đoạn, hoàn thành khi nào)
 - [x] Kênh nội bộ Go (`backend/internal/infra/bridge`), thư viện `bridge` và `bridge_cli` bằng C, kiểm thử đầu cuối (giai đoạn 0).
 - [ ] Viết `docs/PROTOCOL.md` cho phía client: header, loại gói, cờ, mã lỗi, phân biệt ACK truyền tin với phản hồi nghiệp vụ (nguồn chân lý cho C, Go, JS).
 - [ ] **Giai đoạn 1:** thư mục `backend/netcore/src/` theo mục 5.2 (`transport/`, `protocol/`, `reliability/`, `logging/`), bước 1–9; chạy với client console C và handler echo.
-- [ ] **Giai đoạn 2:** netcore nối sang Go qua bridge (bước 10–11), WebSocket (bước 12), `frontend/src/net/socketClient.js` (bước 13).
+- [ ] **Giai đoạn 2:** netcore nối sang Go qua bridge (bước 10–11), WebSocket (bước 12), `web/src/net/socketClient.js` (bước 13).
 - [ ] Các giai đoạn nghiệp vụ 3–9 theo bảng lộ trình; mỗi giai đoạn chỉ thêm message vào bridge và handler tương ứng.
 
 ---

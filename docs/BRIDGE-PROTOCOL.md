@@ -19,7 +19,7 @@ flowchart LR
     NC -- "bridge: khung 24 byte + JSON<br/>(TCP :9100 hoặc Unix socket)" --> GO["Go<br/>handler → usecase → Postgres"]
 ```
 
-- **netcore là bên chủ động kết nối** tới Go (Go lắng nghe, mặc định `:9100`). Thường chỉ một kết nối bridge; nhiều kết nối vẫn được hỗ trợ (ví dụ netcore khởi động lại).
+- **netcore là bên chủ động kết nối** tới Go (Go lắng nghe, mặc định `:9100`). `bridge_gateway` hiện mở **một kết nối bridge cho mỗi client** (thread riêng); Go hỗ trợ nhiều kết nối bridge cùng lúc và `Broadcast` gửi tới tất cả.
 - netcore gán cho mỗi client một **`conn_id`** (u32, khác 0) và chuyển yêu cầu của client đó thành khung `REQUEST`.
 - **Go không biết gì về TCP/WebSocket của client.** Go chỉ thấy `conn_id`. Go tự nhớ `conn_id` nào đã đăng nhập là ai (`Session`), nên khi cần đẩy thông báo cho một người dùng, Go tự tìm các `conn_id` của họ rồi gửi `PUSH` với từng `conn_id`. netcore không cần biết user.
 
@@ -69,29 +69,17 @@ Quy tắc:
 
 ## 4. Loại thông điệp (`type`)
 
-Đang triển khai (giai đoạn 3):
+Nhóm mã theo byte cao: `0x00xx` hệ thống, `0x01xx` xác thực, `0x02xx` chuyến bay, `0x03xx` đặt vé/giữ ghế, `0x04xx` thanh toán, `0x05xx` quản lý vé, `0x06xx` thông báo (push), `0x07xx` admin, `0x08xx` giám sát. Hằng số khai báo ở [types.go](../backend/internal/infra/bridge/types.go) (Go) và [protocol.h](../app/src/net/protocol.h) (app); hai file phải khớp nhau.
 
-| Mã | Tên | Đăng nhập | Payload yêu cầu | Phản hồi thành công |
-|---:|---|---|---|---|
-| `0x0001` | `SYS_HEALTH` | không | `{}` | `{status, version, cpuPercent, cpuCore}` |
-| `0x0101` | `AUTH_REGISTER` | không | `{first_name, last_name, email, password}` (mật khẩu 6–72 ký tự) | `{message, user:{id, firstName, lastName, email}}` |
-| `0x0102` | `AUTH_LOGIN` | không | `{email, password}` | `{token, user:{id, email, name, role}}` — kết nối được gắn danh tính |
-| `0x0103` | `AUTH_LOGOUT` | có | `{}` | `{message}` — kết nối về lại là khách |
-| `0x0104` | `AUTH_TOKEN` | không | `{token}` | `{userId, role}` — gắn danh tính cho kết nối mới bằng token đã có |
-| `0x0201` | `FLIGHT_SEARCH` | không | `{departureCity, arrivalCity, flightDate}` (`flightDate`: `YYYY-MM-DD` hoặc RFC 3339) | `{message, data:[chuyến bay]}` |
-| `0x0202` | `FLIGHT_GET` | không | `{flightId}` (số hoặc chuỗi) | thông tin một chuyến bay |
-| `0x0203` | `FLIGHT_LIST` | không | `{page, limit}` (mặc định 1 và 10; `limit` tối đa 100) | `{message, data:[chuyến bay]}` |
+**Thêm message mới:** (1) thêm hằng + tên ở `types.go`; (2) thêm `#define` ở `app/src/net/protocol.h`; (3) viết handler trong `backend/internal/infra/bridge/handlers/` và `router.Handle(...)`; (4) cập nhật bảng dưới. C gateway chuyển nguyên `type` nên **không cần sửa** netcore.
 
-Message dự kiến cho từng chức năng (chọn ghế, đặt vé, thanh toán, thông báo, giám sát...) liệt kê ở [TONG-QUAN-DU-AN.md](TONG-QUAN-DU-AN.md) mục 7. Quy ước nhóm mã cho các giai đoạn sau (chưa triển khai): `0x01xx` xác thực, `0x02xx` chuyến bay, `0x03xx` đặt vé/giữ ghế, `0x04xx` thanh toán, `0x05xx` quản lý vé, `0x06xx` thông báo (push), `0x07xx` admin, `0x08xx` giám sát. Thêm loại mới: khai báo hằng ở [types.go](../backend/internal/infra/bridge/types.go) và [bridge.h](../backend/netcore/include/bridge.h), rồi `router.Handle(...)`.
+### 4.1. Message đang dùng
 
-## 5. Mã kết quả (`status` trong `RESPONSE`)
-
-### Native GTK4 hiện hành
-
-Khi Go server khởi chạy với `NativeStore`, các lệnh xác thực dùng phiên DB thay cho `AUTH_TOKEN` cũ. Cần áp dụng migration `000005_native_auth`.
+`main.go` luôn khởi tạo `NativeStore`, nên đây là bộ message server thực sự đăng ký. Phiên đăng nhập lưu trong bảng `Sessions` (migration `000005`).
 
 | Mã | Tên | Payload | Kết quả |
 |---:|---|---|---|
+| `0x0001` | `SYS_HEALTH` | `{}` | `{status, version, cpuPercent, cpuCore}` |
 | `0x0101` | `AUTH_REGISTER` | `{first_name,last_name,email,password,phone_number}` | `{user}`; lỗi trùng email `EMAIL_EXISTS` |
 | `0x0102` | `AUTH_LOGIN` | `{email,password}` | `{sessionId,user}`; khóa sau 5 lần sai trong 15 phút |
 | `0x0103` | `AUTH_LOGOUT` | `{}` | Xóa phiên hiện tại |
@@ -111,16 +99,23 @@ Khi Go server khởi chạy với `NativeStore`, các lệnh xác thực dùng p
 
 Chi tiết payload, mã lỗi và cơ chế chống bán trùng ghế: [LUONG-DAT-VE.md](LUONG-DAT-VE.md). Cần áp dụng migration `000007_booking_flow`.
 
-`sessionId` là 32 byte ngẫu nhiên mã hóa hex. Hạng ghế: `economy`, `business`, `firstClass`. `flightDate` dùng `YYYY-MM-DD`. App GTK lưu phiên trong thư mục cấu hình người dùng và gửi `AUTH_RESUME` sau khi nối lại TCP. Frame push công khai dùng kind `5`.
+`sessionId` là 32 byte ngẫu nhiên mã hóa hex. Hạng ghế: `economy`, `business`, `firstClass`. `flightDate` dùng `YYYY-MM-DD`. Trên giao thức công khai (app ↔ C gateway), frame push dùng kind `5` và trường `type` mang mã push.
+
+### 4.2. Message lưu trữ (giai đoạn 3, không còn đăng ký)
+
+Chỉ dùng khi chạy Go **không** có `NativeStore` (hiện không còn cấu hình nào làm vậy). Giữ lại để đối chiếu với `bridge_cli` và test cũ: `AUTH_TOKEN` `0x0104` (đăng nhập lại bằng token PASETO), `FLIGHT_GET` `0x0202`, `FLIGHT_LIST` `0x0203`, `AUTH_REGISTER` không có `phone_number`, `FLIGHT_SEARCH` chỉ có `departureCity/arrivalCity/flightDate`. App GTK4 không gọi các message này.
+
+## 5. Mã kết quả (`status` trong `RESPONSE`)
 
 | Mã | Ý nghĩa | Ví dụ |
 |---:|---|---|
 | 0 | Thành công | |
-| 400 | Dữ liệu yêu cầu sai | JSON hỏng, thiếu trường, ngày sai định dạng, email không hợp lệ |
-| 401 | Chưa đăng nhập / sai thông tin | `AUTH_LOGIN` sai mật khẩu; gọi thông điệp cần đăng nhập khi còn là khách |
+| 400 | Dữ liệu yêu cầu sai | JSON hỏng, thiếu trường, ngày sai định dạng, `INVALID_PASSENGER:2:age` |
+| 401 | Chưa đăng nhập / sai thông tin / phiên hết hạn | `INVALID_CREDENTIALS`, `INVALID_SESSION`; gọi thông điệp cần đăng nhập khi còn là khách |
+| 402 | Thanh toán mô phỏng bị từ chối | `PAYMENT_DECLINED:CARD_DECLINED` |
 | 403 | Không đủ quyền | không phải admin |
-| 404 | Không tìm thấy | chuyến bay không tồn tại; tìm kiếm không có kết quả |
-| 409 | Xung đột | email đã đăng ký |
+| 404 | Không tìm thấy | `FLIGHT_NOT_FOUND`, `BOOKING_NOT_FOUND` |
+| 409 | Xung đột | `EMAIL_EXISTS`, `SEAT_TAKEN:12A`, `BOOKING_EXPIRED` |
 | 500 | Lỗi nội bộ | chi tiết **chỉ ghi vào log server**, client chỉ nhận `internal server error` |
 | 501 | Loại thông điệp không biết | |
 | 503 | Dịch vụ tạm không dùng được | (dành riêng) |
@@ -131,13 +126,16 @@ Payload của phản hồi lỗi luôn là `{"message":"..."}`.
 ## 6. Phiên và đăng nhập
 
 - Danh tính gắn theo **`conn_id`**, do Go giữ. Hai tab của cùng một người là hai `conn_id`, cùng `user_id`.
-- `AUTH_LOGIN` hoặc `AUTH_TOKEN` thành công → từ đó các thông điệp cần đăng nhập trên `conn_id` đó chạy được. `AUTH_LOGOUT` hoặc `CONN_CLOSE` → xoá danh tính.
-- Mất đường nội bộ (netcore khởi động lại) → Go xoá toàn bộ phiên của đường đó. Client dùng `AUTH_TOKEN` với token cũ để đăng nhập lại.
-- Token là PASETO do `AUTH_LOGIN` trả về (hạn `ACCESS_TOKEN_DURATION`, mặc định 24 giờ).
+- `AUTH_LOGIN` hoặc `AUTH_RESUME` thành công → từ đó các thông điệp cần đăng nhập trên `conn_id` đó chạy được. `AUTH_LOGOUT` hoặc `CONN_CLOSE` → xoá danh tính của kết nối.
+- `sessionId` lưu trong bảng `Sessions` (hạn 30 ngày). Mỗi thông điệp cần đăng nhập, Go kiểm tra lại phiên trong DB; phiên bị xóa (đăng xuất nơi khác, đổi mật khẩu) → `401 INVALID_SESSION`.
+- Mất kết nối TCP → app tự nối lại và gửi `AUTH_RESUME` với `sessionId` đã lưu (`ltm-flight/session` trong thư mục cấu hình người dùng), người dùng không phải đăng nhập lại.
+- Sai mật khẩu 5 lần trong 15 phút → `ACCOUNT_TEMP_LOCKED` (bảng `LoginAttempts`).
 
 ## 7. Đẩy thông báo (PUSH)
 
-Go gọi `server.PushToUser(userID, type, payload)` (đến mọi `conn_id` đang đăng nhập bằng `userID`, trả về số kết nối đã gửi; `0` = đang offline, thông báo vẫn nằm trong bảng `Notifications`) hoặc `server.Broadcast(type, payload)`. netcore nhận `PUSH`, tra `conn_id` rồi gửi tiếp cho client. Chưa có `PUSH` nghiệp vụ nào được dùng ở giai đoạn 3; cơ chế đã có test (`TestPushToUserAndBroadcast`).
+Go gọi `server.PushToUser(userID, type, payload)` (đến mọi `conn_id` đang đăng nhập bằng `userID`, trả về số kết nối đã gửi; `0` = đang offline, thông báo vẫn nằm trong bảng `Notifications`) hoặc `server.Broadcast(type, payload)`. netcore nhận `PUSH`, tra `conn_id` rồi gửi tiếp cho client. Cơ chế có test `TestPushToUserAndBroadcast`.
+
+Push nghiệp vụ đang dùng: `SEAT_MAP_CHANGED` (`0x0601`), `Broadcast` mỗi khi ghế được giữ/nhả/chốt, để màn chọn ghế của mọi app tải lại sơ đồ. App nhận push ở worker thread, chuyển về GTK main thread rồi gọi `app_handle_push()` ([app.c](../app/src/core/app.c)).
 
 ## 8. Giới hạn và an toàn
 
@@ -148,7 +146,7 @@ Go gọi `server.PushToUser(userID, type, payload)` (đến mọi `conn_id` đan
 | Thời gian xử lý một yêu cầu | 15 giây (→ 504) |
 | Thời gian ghi một khung | 10 giây (quá hạn → đóng đường nội bộ) |
 | Panic trong handler | bị chặn, trả 500, server vẫn chạy |
-| Log | mỗi khung vào/ra một dòng (`BRIDGE_LOG_PATH`, mặc định `logs/bridge.log`); khi `APP_ENV=development` ghi thêm payload đã **che** `password`, `token`, số thẻ, CCCD, hộ chiếu |
+| Log | mỗi khung vào/ra một dòng (`BRIDGE_LOG_PATH`, mặc định `logs/bridge.log`); khi `APP_ENV=development` ghi thêm payload đã **che** `password`, `token`, `sessionId`, số thẻ (`cardNumber`, `testCard`), CCCD/hộ chiếu (`identificationNumber`, `idNumber`, `passportNumber`) |
 
 Ví dụ dòng log:
 

@@ -1,7 +1,9 @@
 # Hệ thống Đặt vé Máy bay qua Socket TCP — Tổng quan & Kế hoạch
 
 > Tài liệu tổng hợp: hiện trạng (FE + DB của repo này), đối chiếu với hệ thống cũ **Qairlines** (môn Phát triển ứng dụng web), kiến trúc socket đề xuất, sơ đồ use case các chức năng chính (bỏ qua CRUD) và lộ trình.
-> Cập nhật: 10/11/2026
+> Cập nhật: 10/11/2026; mục 7.0 hàng 11–12 và mục 7.11–7.12 cập nhật 30/11/2026.
+>
+> Sau ngày 13/11 nhóm chuyển giao diện sang **GTK4 + C** (`app/`); cột "Giao diện (FE)" ở mục 7 viết khi còn dùng React (`web/`). Trạng thái mới nhất theo giai đoạn: [KE-HOACH-GTK4-C.md](KE-HOACH-GTK4-C.md) mục 6; message đã chạy: [BRIDGE-PROTOCOL.md](BRIDGE-PROTOCOL.md) mục 4.
 
 ---
 
@@ -222,14 +224,14 @@ Che (mask) mật khẩu, số thẻ, token, CCCD trong log. Có thể tái dùng
 
 | Trang / thành phần | File | Trạng thái |
 |---|---|---|
-| Trang chủ + form tìm chuyến; tab tra cứu đặt chỗ (mã + email) | [pages/index.jsx](../frontend/src/pages/index.jsx), [SearchFlightsForm.jsx](../frontend/src/components/FlightsSearch/SearchFlightsForm.jsx), [FlightBookingTabs.jsx](../frontend/src/components/FlightsSearch/FlightBookingTabs.jsx) | Có. **Thiếu chọn hạng ghế** |
-| Danh sách chuyến + lọc giá / khung giờ, chọn chiều đi → về | [pages/flights/index.jsx](../frontend/src/pages/flights/index.jsx), [useFlightData.js](../frontend/src/hooks/useFlightData.js) | Có. **Thiếu lọc hãng, sắp xếp, bảng so sánh** |
-| Xác nhận đặt vé + nhập thông tin hành khách | [pages/confirm/index.jsx](../frontend/src/pages/confirm/index.jsx), [PassengerInfoDialog.jsx](../frontend/src/components/PassengerInfoDialog.jsx) | Có code nhưng **route `/confirm` chưa khai báo** trong [App.jsx](../frontend/src/App.jsx). **Thiếu form thông tin liên hệ cho khách vãng lai** |
-| Check-in 5 bước (chi tiết → hành khách → chọn ghế → thanh toán Stripe → boarding pass in/PDF) | [pages/check-in/index.jsx](../frontend/src/pages/check-in/index.jsx), [components/checkin/](../frontend/src/components/checkin/) | Có. Thanh toán đang nằm trong check-in thay vì lúc đặt vé; **thiếu ví điện tử** |
-| Quản lý đặt chỗ: xem vé, hủy vé, tải PDF | [pages/booking-management/index.jsx](../frontend/src/pages/booking-management/index.jsx), [useFlightBooking.js](../frontend/src/hooks/useFlightBooking.js) | Có. **Thiếu đổi vé**; đang bắt buộc token |
-| Tài khoản: thông tin, lịch sử, đổi mật khẩu | [pages/my-account.jsx](../frontend/src/pages/my-account.jsx) | Có |
-| Đăng ký / đăng nhập | [login.jsx](../frontend/src/pages/login.jsx), [signup.jsx](../frontend/src/pages/signup.jsx) | Có |
-| Admin | [components/admin/](../frontend/src/components/admin/) | **Chỉ có dialog; chưa port các trang admin của Qairlines** |
+| Trang chủ + form tìm chuyến; tab tra cứu đặt chỗ (mã + email) | [pages/index.jsx](../web/src/pages/index.jsx), [SearchFlightsForm.jsx](../web/src/components/FlightsSearch/SearchFlightsForm.jsx), [FlightBookingTabs.jsx](../web/src/components/FlightsSearch/FlightBookingTabs.jsx) | Có. **Thiếu chọn hạng ghế** |
+| Danh sách chuyến + lọc giá / khung giờ, chọn chiều đi → về | [pages/flights/index.jsx](../web/src/pages/flights/index.jsx), [useFlightData.js](../web/src/hooks/useFlightData.js) | Có. **Thiếu lọc hãng, sắp xếp, bảng so sánh** |
+| Xác nhận đặt vé + nhập thông tin hành khách | [pages/confirm/index.jsx](../web/src/pages/confirm/index.jsx), [PassengerInfoDialog.jsx](../web/src/components/PassengerInfoDialog.jsx) | Có code nhưng **route `/confirm` chưa khai báo** trong [App.jsx](../web/src/App.jsx). **Thiếu form thông tin liên hệ cho khách vãng lai** |
+| Check-in 5 bước (chi tiết → hành khách → chọn ghế → thanh toán Stripe → boarding pass in/PDF) | [pages/check-in/index.jsx](../web/src/pages/check-in/index.jsx), [components/checkin/](../web/src/components/checkin/) | Có. Thanh toán đang nằm trong check-in thay vì lúc đặt vé; **thiếu ví điện tử** |
+| Quản lý đặt chỗ: xem vé, hủy vé, tải PDF | [pages/booking-management/index.jsx](../web/src/pages/booking-management/index.jsx), [useFlightBooking.js](../web/src/hooks/useFlightBooking.js) | Có. **Thiếu đổi vé**; đang bắt buộc token |
+| Tài khoản: thông tin, lịch sử, đổi mật khẩu | [pages/my-account.jsx](../web/src/pages/my-account.jsx) | Có |
+| Đăng ký / đăng nhập | [login.jsx](../web/src/pages/login.jsx), [signup.jsx](../web/src/pages/signup.jsx) | Có |
+| Admin | [components/admin/](../web/src/components/admin/) | **Chỉ có dialog; chưa port các trang admin của Qairlines** |
 | Thông báo (chuông, danh sách, toast realtime) | — | **Chưa có** |
 | Trang giám sát server | — | **Chưa có** |
 
@@ -482,8 +484,8 @@ Bố cục theo từng chức năng của đề bài. Mỗi chức năng ghi rõ
 | 8 | Admin: thống kê doanh thu từ dữ liệu thật | nâng cao | ⬜ chuyển tiếp | 🟡 SQL đã có | ⬜ | 9 |
 | 9 | Admin: giám sát server (web admin + C Server Console) | nâng cao | ⬜ **chủ yếu ở C** | 🟡 | ⬜ | 9 (số liệu từ 1) |
 | 10 | Ghi log message gửi/nhận | 1 | ⬜ **log chính ở C** | ✅ log bridge | — | 1 |
-| 11 | Chọn ghế | (thuộc đặt vé) | ⬜ broadcast đáng tin | 🟡 SQL đã có | 🟡 | 4 |
-| 12 | Đặt vé và thanh toán mô phỏng | 3 | ⬜ chống đặt trùng | ⬜ viết lại | 🟡 | 5 |
+| 11 | Chọn ghế | (thuộc đặt vé) | 🟡 chuyển tiếp push `SEAT_MAP_CHANGED` (chưa seq/ack) | ✅ | ✅ GTK4 | 4 |
+| 12 | Đặt vé và thanh toán mô phỏng | 3 | ⬜ chống trùng theo `req_id` (Go đã idempotent khi thanh toán) | ✅ | ✅ GTK4 | 5 |
 | 13 | Sinh mã vé điện tử và gửi qua mail | 2 | ⬜ **SMTP ở C** | 🟡 mã vé đã có | ⬜ | 6 |
 | 14 | Quản lý vé: xem chi tiết, hủy, đổi, in (hủy/đổi làm sau nếu kịp) | 3 | ⬜ truyền file vé | 🟡 SQL đã có | 🟡 | 8 |
 | 15 | Nhận thông báo: đổi lịch, hủy, trễ chuyến | 3 | ⬜ **push đáng tin ở C** | 🟡 | ⬜ | 7 |
@@ -538,19 +540,19 @@ Phần in đậm là chỗ **giao vận thể hiện rõ nhất**; các chức n
 - **Go ✅:** log khung ở bridge, đã che dữ liệu nhạy cảm; định dạng ở [BRIDGE-PROTOCOL.md](BRIDGE-PROTOCOL.md) mục 8.
 
 ### 7.11. Chọn ghế (thuộc đặt vé)
-- **Message dự kiến:** `SEAT_MAP_GET`, `SEAT_HOLD`, `SEAT_RELEASE`; push `SEAT_MAP_CHANGED`.
-- **DB ✅:** `HoldSeat` nguyên tử (2 người cùng chọn một ghế thì chỉ 1 người được), giữ chỗ có hạn 10 phút, nhả ghế hết hạn, 38 808 ghế mẫu.
-- **Go ⬜:** handler, bộ lập lịch nhả ghế hết hạn.
-- **C ⬜:** broadcast đáng tin (seq/ack) tới mọi client đang xem cùng chuyến.
-- **FE 🟡:** sơ đồ ghế có ở trang check-in (REST); cần nối socket và đổi màu thời gian thực.
-- **Luồng:** chọn ghế nằm trong luồng đặt vé, trước thanh toán; được bỏ qua và chọn sau.
+- **Message đã làm:** `SEAT_MAP_GET`; giữ ghế gộp vào `BOOKING_CREATE` (giữ tất cả ghế của đơn trong một transaction), `BOOKING_RELEASE`; push `SEAT_MAP_CHANGED`. Chi tiết: [LUONG-DAT-VE.md](LUONG-DAT-VE.md).
+- **DB ✅:** giữ ghế nguyên tử (2 người cùng chọn một ghế thì chỉ 1 người được), giữ 10 phút, nhả ghế hết hạn; migration `000007` thêm chỉ mục.
+- **Go ✅:** handler, bộ lập lịch nhả ghế mỗi 30 giây, test tranh ghế 8 client.
+- **C 🟡:** gateway chuyển tiếp push tới mọi client; chưa có seq/ack cho push.
+- **App ✅:** sơ đồ ghế thật, đổi màu theo thời gian thực, chọn tự động.
+- **Luồng:** chọn ghế là bước bắt buộc trước thanh toán (chưa hỗ trợ bỏ qua rồi chọn sau).
 
 ### 7.12. Đặt vé và thanh toán mô phỏng (3 điểm)
-- **Message dự kiến:** `BOOKING_CREATE` (có `contact` cho khách vãng lai), `PAYMENT_PAY`.
-- **DB ✅:** `Bookings` (`pnr`, `user_id` nullable, `hold_expires_at`), `Payments`.
-- **Go ⬜:** usecase đặt vé mới (thay bản cũ), cổng thanh toán giả lập: thẻ (kiểm tra Luhn, thẻ test `4242…` thành công, `4000…0002` bị từ chối) và ví điện tử (đủ số dư); xác nhận đơn và chốt ghế trong một giao dịch.
-- **C ⬜:** chống đặt trùng khi mất phản hồi: gửi lại cùng `req_id` vẫn chỉ tạo một đơn (kịch bản demo số 2).
-- **FE 🟡:** route `/confirm` chưa khai báo; thêm form liên hệ cho khách vãng lai; đưa bước thanh toán vào luồng đặt.
+- **Message đã làm:** `BOOKING_CREATE` (có `contact` cho khách vãng lai), `PAYMENT_PAY`, `BOOKING_HISTORY`.
+- **DB ✅:** `Bookings` (`pnr`, `user_id` nullable, `hold_expires_at`), `Payments` (ghi cả giao dịch thất bại).
+- **Go ✅:** cổng thanh toán giả lập: thẻ thử nghiệm (Luhn, `4242…` thành công, `4000…0002` bị từ chối, `4000…9995` không đủ số dư) và ví MoMo/ZaloPay/VNPay; xác nhận đơn và chốt ghế trong một giao dịch; `PAYMENT_PAY` idempotent (gửi lại không thu tiền lần hai).
+- **C ⬜:** chống trùng theo `req_id` ở gateway (gửi lại `BOOKING_CREATE` khi mất phản hồi hiện bị coi là đơn mới và trả `SEAT_TAKEN`).
+- **App ✅:** wizard 5 bước, form liên hệ cho khách vãng lai, đếm ngược thời gian giữ ghế, thẻ lên máy bay.
 
 ### 7.13. Sinh mã vé điện tử và gửi qua mail (2 điểm)
 - **DB ✅:** PNR 6 ký tự và `ticket_code` đã có.

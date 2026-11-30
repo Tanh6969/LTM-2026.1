@@ -21,7 +21,7 @@ Quy tắc khách: người lớn ≥ 12 tuổi (bắt buộc CCCD/hộ chiếu),
 
 ## 2. Mã nguồn
 
-### Client GTK4 (`client/gtk4/src/booking/`)
+### Client GTK4 (`app/src/booking/`)
 
 | File | Nội dung |
 |---|---|
@@ -50,7 +50,7 @@ Quy tắc khách: người lớn ≥ 12 tuổi (bắt buộc CCCD/hộ chiếu),
 
 ## 3. Message
 
-Mã nằm ở `backend/internal/infra/bridge/types.go` và `client/gtk4/src/net/protocol.h`. Lỗi luôn là `{"message":"MÃ_LỖI[:chi tiết]"}`; app dịch sang tiếng Việt trong `util/format.c`.
+Mã nằm ở `backend/internal/infra/bridge/types.go` và `app/src/net/protocol.h`. Lỗi luôn là `{"message":"MÃ_LỖI[:chi tiết]"}`; app dịch sang tiếng Việt trong `util/format.c`.
 
 | Mã | Tên | Đăng nhập | Request | Response thành công |
 |---:|---|---|---|---|
@@ -90,18 +90,16 @@ Ví MoMo/ZaloPay/VNPay mô phỏng luôn thành công. Mỗi lần thử đượ
 ## 5. Chạy và kiểm thử
 
 ```sh
-# DB đã có migration 000001–000006: chạy thêm 000007 (chỉ mục cho bộ nhả ghế)
-psql "$DB_SOURCE" -f backend/db/migrations/000007_booking_flow.up.sql
-# hoặc DB mới/thử nghiệm (XÓA dữ liệu cũ): psql "$DB_SOURCE" -f backend/db/full_setup.sql
-
-cd backend && go test ./internal/infra/bridge/...        # unit test, không cần DB
+cd backend
+./db/apply_migrations.sh                       # áp migration còn thiếu (cần tới 000007)
+go test ./internal/infra/bridge/...            # unit test, không cần DB
 
 # Test tích hợp trên DB THỬ NGHIỆM đã nạp full_setup.sql (test tạo/hủy đơn thật):
 LTM_TEST_DB_SOURCE="postgresql://user:pass@localhost:5432/ltm_test?sslmode=disable" \
   go test ./internal/infra/bridge/handlers -run Booking -v
 ```
 
-Chạy ba tiến trình như [CHAY-TIM-KIEM-SO-SANH.md](CHAY-TIM-KIEM-SO-SANH.md), rồi build app theo [client/gtk4/README.md](../client/gtk4/README.md).
+Chuẩn bị DB và chạy ba tiến trình theo [CHAY-HE-THONG.md](CHAY-HE-THONG.md).
 
 Kịch bản demo tranh ghế: mở hai app, cùng chọn một chuyến và cùng một ghế. App A bấm **Giữ ghế & thanh toán** trước; ghế trên app B đổi sang màu vàng "khách khác đang giữ" và bị bỏ chọn. Nếu B bấm cùng lúc, B nhận thông báo `SEAT_TAKEN` và sơ đồ tải lại.
 

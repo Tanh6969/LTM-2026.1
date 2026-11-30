@@ -67,14 +67,14 @@ static gboolean video_bus_cb(GstBus *bus, GstMessage *msg, gpointer data) {
     return TRUE;
 }
 
-/* Tìm video.mp4: biến LTM_VIDEO hoặc thư mục frontend/public ở vài cấp cha. */
+/* Tìm video.mp4: biến LTM_VIDEO, hoặc app/assets/ (chạy từ app/ hoặc app/build/). */
 static char *video_find_path(void) {
     const char *env = g_getenv("LTM_VIDEO");
     if (env && g_file_test(env, G_FILE_TEST_EXISTS)) return g_canonicalize_filename(env, NULL);
     const char *candidates[] = {
-        "frontend/public/video.mp4", "../frontend/public/video.mp4",
-        "../../frontend/public/video.mp4", "../../../frontend/public/video.mp4",
-        "../../../../frontend/public/video.mp4",
+        "assets/video.mp4",      /* chạy từ app/ (make run) */
+        "../assets/video.mp4",   /* chạy từ app/build/ (meson) */
+        "app/assets/video.mp4",  /* chạy từ thư mục gốc dự án */
     };
     for (gsize i = 0; i < G_N_ELEMENTS(candidates); i++)
         if (g_file_test(candidates[i], G_FILE_TEST_EXISTS))

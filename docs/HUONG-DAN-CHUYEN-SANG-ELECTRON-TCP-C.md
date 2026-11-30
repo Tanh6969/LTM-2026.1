@@ -24,7 +24,7 @@ React + TypeScript trong Electron renderer
 
 | Phần | Trong repo hiện tại | Việc tiếp theo |
 |---|---|---|
-| Frontend | `frontend/` là React/Vite JavaScript, nhiều nơi gọi REST và dùng dữ liệu giả | Thêm Electron/TypeScript, chuyển từng màn hình sang API IPC chung |
+| Frontend | `web/` là React/Vite JavaScript, nhiều nơi gọi REST và dùng dữ liệu giả | Thêm Electron/TypeScript, chuyển từng màn hình sang API IPC chung |
 | C server | `backend/netcore/src/transport/bridge_gateway.c` nhận TCP ở `:9000`, mỗi client một `pthread` | Hoàn thiện giới hạn kết nối, đóng phiên, log, push, xử lý lỗi |
 | Protocol công khai | `backend/netcore/include/echo_transport.h`: header 32 byte, CRC32, `seq`, `req_id`, payload tối đa 1 MiB | Client C phải dùng **đúng** định dạng này; không gửi JSON trần |
 | Bridge nội bộ | `backend/netcore/include/bridge.h` và `backend/internal/infra/bridge/`: header 24 byte | Giữ riêng với protocol công khai; không cho client nối thẳng `:9100` |
