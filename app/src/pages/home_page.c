@@ -84,6 +84,40 @@ static void on_airport_chosen(GtkButton *button, gpointer entry) {
     gtk_popover_popdown(GTK_POPOVER(g_object_get_data(G_OBJECT(button), "popover")));
 }
 
+static void show_all_airports(GtkWidget *list) {
+    guint visible_count = 0;
+    for (GtkWidget *child = gtk_widget_get_first_child(list); child; child = gtk_widget_get_next_sibling(child)) {
+        if (!GTK_IS_BUTTON(child)) continue;
+        gtk_widget_set_visible(child, TRUE);
+        visible_count++;
+    }
+    GtkWidget *empty = g_object_get_data(G_OBJECT(list), "empty");
+    if (empty) gtk_widget_set_visible(empty, visible_count == 0);
+}
+
+static void open_airport_picker(GtkWidget *list) {
+    show_all_airports(list);
+    gtk_popover_popup(GTK_POPOVER(g_object_get_data(G_OBJECT(list), "popover")));
+}
+
+static void on_airport_focus_enter(GtkEventControllerFocus *controller, gpointer list) {
+    (void)controller;
+    open_airport_picker(list);
+}
+
+static void on_airport_clicked(GtkGestureClick *gesture, gint n_press, gdouble x, gdouble y, gpointer list) {
+    (void)gesture;
+    (void)n_press;
+    (void)x;
+    (void)y;
+    open_airport_picker(list);
+}
+
+static void on_airport_picker_activated(GtkWidget *widget, gpointer list) {
+    (void)widget;
+    open_airport_picker(list);
+}
+
 static void on_open_popover(GtkWidget *widget, gpointer popover) {
     (void)widget;
     gtk_popover_popup(GTK_POPOVER(popover));
@@ -127,14 +161,20 @@ static GtkWidget *airport_field(const char *title, const char *initial, GtkWidge
     gtk_popover_set_child(GTK_POPOVER(popover), scroll);
 
     g_signal_connect(entry, "changed", G_CALLBACK(on_airport_query_changed), list);
-    g_signal_connect(entry, "activate", G_CALLBACK(on_open_popover), popover);
+    g_signal_connect(entry, "activate", G_CALLBACK(on_airport_picker_activated), list);
+    GtkEventController *focus = gtk_event_controller_focus_new();
+    g_signal_connect(focus, "enter", G_CALLBACK(on_airport_focus_enter), list);
+    gtk_widget_add_controller(entry, focus);
+    GtkGesture *click = gtk_gesture_click_new();
+    g_signal_connect(click, "pressed", G_CALLBACK(on_airport_clicked), list);
+    gtk_widget_add_controller(entry, GTK_EVENT_CONTROLLER(click));
 
     GtkWidget *icon = gtk_button_new();
     gtk_widget_add_css_class(icon, "search-icon-btn");
     gtk_button_set_child(GTK_BUTTON(icon), gtk_image_new_from_resource("/vn/ltm/flight/pin.svg"));
     gtk_widget_set_valign(icon, GTK_ALIGN_CENTER);
     gtk_widget_set_tooltip_text(icon, "Bấm để chọn nhanh sân bay");
-    g_signal_connect(icon, "clicked", G_CALLBACK(on_open_popover), popover);
+    g_signal_connect(icon, "clicked", G_CALLBACK(on_airport_picker_activated), list);
 
     gtk_box_append(GTK_BOX(field), icon);
     gtk_box_append(GTK_BOX(field), content);
