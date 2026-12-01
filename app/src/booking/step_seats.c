@@ -470,7 +470,7 @@ GtkWidget *step_seats_new(App *app) {
     gtk_box_append(GTK_BOX(pax_card), s3.pax_list);
     GtkWidget *tools = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_box_append(GTK_BOX(tools), ui_button("Chọn tự động", "secondary-button", G_CALLBACK(on_auto_pick), app));
-    gtk_box_append(GTK_BOX(tools), ui_button("Bỏ chọn", "text-button", G_CALLBACK(on_clear), app));
+    gtk_box_append(GTK_BOX(tools), ui_button("Bỏ chọn", "link-button", G_CALLBACK(on_clear), app));
     gtk_box_append(GTK_BOX(pax_card), tools);
     gtk_box_append(GTK_BOX(left), pax_card);
 

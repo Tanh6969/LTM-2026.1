@@ -187,7 +187,9 @@ static void on_seat_map_reply(App *app, const NetReply *reply) {
         g_booking.change_fee = json_int(fare, "changeFee");
         g_booking.cancel_fee = json_int(fare, "cancelFee");
     }
+    gboolean first_load = !g_booking.loaded;
     g_booking.loaded = TRUE;
+    if (first_load) app_set_status(app, "Đã tải thông tin chuyến bay. Bấm \"Tiếp tục\" để nhập thông tin hành khách.");
 
     step_seats_set_map(app, (int)json_int(obj, "rows"), (int)json_int(obj, "columns"), json_arr(obj, "seats"));
     if (flow.current == STEP_FLIGHT) step_flight_enter(app);
@@ -261,12 +263,31 @@ void booking_start(App *app, const char *flight_id) {
     app_set_status(app, "Đang tải thông tin chuyến bay...");
 }
 
-/* Bọc mỗi bước trong một GtkScrolledWindow để trang dài vẫn cuộn được. */
+/* Bọc mỗi bước trong một GtkScrolledWindow để trang dài vẫn cuộn được.
+ * Hàng nút cuối bước (.step-actions) được tách ra khỏi vùng cuộn và ghim ở đáy cột,
+ * để nút "Tiếp tục" luôn nhìn thấy mà không phải cuộn xuống. */
 static void add_step(BookingStep step, GtkWidget *content) {
+    GtkWidget *actions = gtk_widget_get_last_child(content);
+    if (actions && gtk_widget_has_css_class(actions, "step-actions")) {
+        g_object_ref(actions);
+        gtk_box_remove(GTK_BOX(content), actions);
+    } else {
+        actions = NULL;
+    }
+
     GtkWidget *scroll = gtk_scrolled_window_new();
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_widget_set_vexpand(scroll, TRUE);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), content);
-    gtk_stack_add_named(GTK_STACK(flow.stack), scroll, STEP_NAMES[step]);
+
+    GtkWidget *column = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_box_append(GTK_BOX(column), scroll);
+    if (actions) {
+        gtk_widget_add_css_class(actions, "step-actions-sticky");
+        gtk_box_append(GTK_BOX(column), actions);
+        g_object_unref(actions);
+    }
+    gtk_stack_add_named(GTK_STACK(flow.stack), column, STEP_NAMES[step]);
 }
 
 GtkWidget *booking_page_new(App *app) {

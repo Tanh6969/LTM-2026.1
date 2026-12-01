@@ -219,7 +219,7 @@ headerbar {
     background: #fff2ed;
 }
 
-.text-button {
+.link-button {
     background: transparent;
     border: 0;
     box-shadow: none;
@@ -229,7 +229,7 @@ headerbar {
     padding: 5px;
 }
 
-.text-button:hover {
+.link-button:hover {
     color: #a53b2b;
 }
 
@@ -893,7 +893,7 @@ spinbutton.counter > button:hover { background-color: #fff1ee; }
 .pass-footer-code { color: #27272a; font-family: monospace; font-size: 14px; font-weight: 700; }
 
 /* ---- Nút chính: bỏ hiệu ứng mặc định của theme GTK ---- */
-.primary-button, .secondary-button, .text-button, .nav-link, .header-btn-login, .header-btn-signup {
+.primary-button, .secondary-button, .link-button, .nav-link, .header-btn-login, .header-btn-signup {
     background-image: none;
 }
 .secondary-button { box-shadow: none; }
@@ -913,3 +913,24 @@ button label { color: inherit; }
 .header-search { min-width: 44px; min-height: 44px; padding: 0; background-image: none; }
 .header-search:hover { background-color: #fde2dc; }
 .primary-button, .primary-button:hover { color: white; }
+
+/* Hàng nút của mỗi bước đặt vé được ghim ở đáy cột trái (booking_flow.c: add_step),
+   luôn nhìn thấy nút "Tiếp tục" mà không phải cuộn. */
+.step-actions.step-actions-sticky {
+    background: white;
+    border-top: 1px solid #e2e8f0;
+    border-radius: 0 0 12px 12px;
+    box-shadow: 0 -6px 16px rgba(15, 23, 42, 0.06);
+    margin-top: 0;
+    padding: 12px 16px;
+}
+.step-actions-sticky .primary-button { min-height: 22px; padding: 12px 26px; }
+
+/* Nút chính khi bị khóa vẫn phải nhìn thấy được, chỉ nhạt đi. */
+.primary-button:disabled,
+.primary-button:disabled:hover {
+    background: #f4c7bf;
+    color: white;
+    opacity: 1;
+}
+.primary-button:disabled label { color: white; }

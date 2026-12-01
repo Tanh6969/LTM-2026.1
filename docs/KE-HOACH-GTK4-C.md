@@ -78,13 +78,13 @@ Trang không gọi `send`/`recv` trực tiếp: trang gọi `net_request(app, MS
 
 ## 6. Thứ tự thực hiện và tiêu chí xong
 
-| Giai đoạn | Công việc chính | Tiêu chí bàn giao | Trạng thái (30/11) |
+| Giai đoạn | Công việc chính | Tiêu chí bàn giao | Trạng thái (01/12) |
 |---|---|---|---|
 | 0 — Chốt thiết kế | Contract 32/24 byte, message, session, phạm vi MVP, wireframe GTK | Hai người cùng dùng một đặc tả; không còn payload mơ hồ | Xong |
 | 1 — App rỗng và mạng | `GtkApplication`, cửa sổ chính, Winsock worker, health | Mở app Windows, bấm kiểm tra kết nối, nhận health qua C → C → Go | Xong |
 | 2 — Tài khoản và chuyến | GTK đăng ký/login, form tìm kiếm/danh sách/chi tiết; Go handler hiện có và chỉnh payload | Dữ liệu thật từ PostgreSQL; UI không đứng khi mất mạng | Xong |
 | 3 — Đặt chỗ lõi | Chọn hạng/ghế, thông tin liên hệ/hành khách, giữ ghế, booking, payment giả lập | Hai client tranh một ghế chỉ một thành công; đơn có trạng thái đúng | Xong ([LUONG-DAT-VE.md](LUONG-DAT-VE.md)); test tích hợp DB cần chạy trên máy có DB |
-| 4 — Vé và thông báo | Tra cứu/vé của tôi, hủy phạm vi tối thiểu, push thay đổi chuyến | Có thể nhận thông báo khi online; vé hiển thị dữ liệu thật | Một phần: có Vé của tôi; chưa có tra cứu PNR, hủy vé, push thay đổi chuyến |
+| 4 — Vé và thông báo | Tra cứu/vé của tôi, hủy phạm vi tối thiểu, push thay đổi chuyến | Có thể nhận thông báo khi online; vé hiển thị dữ liệu thật | Một phần: có Vé của tôi và tải vé PDF ([LUONG-DAT-VE.md](LUONG-DAT-VE.md) mục 6); chưa có tra cứu PNR, check-in, hủy vé, push thay đổi chuyến |
 | 5 — Hoàn thiện | Log, giới hạn tải, reconnect, quyền admin nếu còn phạm vi, đóng gói | Chạy nhiều client, lỗi rõ, `.exe` chạy trên máy sạch cùng GTK runtime | Chưa |
 
 **Phạm vi MVP nên là:** đăng ký/đăng nhập → tìm chuyến → giữ ghế → đặt chỗ → thanh toán giả lập → xác nhận/vé cơ bản. Ghi chú của GV trong bảng nhóm nói thanh toán giả lập và yêu cầu cân nhắc độ phức tạp của đổi/in vé; PDF/QR, đổi vé, admin dashboard nên xếp sau MVP. Không thu thập số thẻ thật/CVV cho thanh toán mô phỏng.

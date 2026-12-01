@@ -1,6 +1,6 @@
 # Luồng chọn ghế, đặt vé và thanh toán mô phỏng
 
-> Phụ trách: Nguyễn Tuấn Anh. Cập nhật 30/11/2026.
+> Phụ trách: Nguyễn Tuấn Anh. Cập nhật 01/12/2026.
 > Luồng chạy thật qua app GTK4 → C gateway `:9000` → Go `:9100` → PostgreSQL; không có dữ liệu giả ở client.
 
 ## 1. Người dùng thấy gì
@@ -13,9 +13,11 @@ Từ trang kết quả tìm kiếm, bấm **Chọn chuyến** để vào luồng
 | 2. Hành khách | Thông tin liên hệ + form từng hành khách (họ, tên, giới tính, ngày sinh, CCCD/hộ chiếu). Thành viên được tự điền từ hồ sơ | `AUTH_PROFILE` (nếu đã đăng nhập) |
 | 3. Chọn ghế | Chọn hành khách bên trái, bấm ghế bên phải; có "Chọn tự động". Bấm **Giữ ghế & thanh toán** | `SEAT_MAP_GET`, `BOOKING_CREATE` |
 | 4. Thanh toán | Mã đặt chỗ, đồng hồ đếm ngược 10 phút, chọn thẻ thử nghiệm hoặc ví điện tử | `PAYMENT_PAY`, `BOOKING_RELEASE` (khi bấm "Đổi ghế") |
-| 5. Hoàn tất | Mã đặt chỗ (PNR), thẻ lên máy bay từng khách (mã vé, ghế), mã giao dịch | — |
+| 5. Hoàn tất | Mã đặt chỗ (PNR), thẻ lên máy bay từng khách (mã vé, ghế), mã giao dịch; nút **Tải vé (PDF)** | — (PDF dựng ở client từ dữ liệu đã nhận) |
 
-Khung **Tóm tắt đặt chỗ** bên phải luôn hiện chuyến bay, giá theo loại khách, ghế đã chọn và tổng tiền. Trang **Vé của tôi** liệt kê đơn của tài khoản (`BOOKING_HISTORY`).
+Khung **Tóm tắt đặt chỗ** bên phải luôn hiện chuyến bay, giá theo loại khách, ghế đã chọn và tổng tiền. Hàng nút của mỗi bước ("Quay lại", "Tiếp tục"…) được ghim ở đáy cột trái nên luôn nhìn thấy mà không phải cuộn. Trang **Vé của tôi** liệt kê đơn của tài khoản (`BOOKING_HISTORY`); đơn đã thanh toán có nút **Tải vé (PDF)**.
+
+**Tải vé (PDF):** app chụp chính widget vé đang hiển thị (`GtkWidgetPaintable` → render node) và vẽ lên trang PDF bằng cairo, nên file giống hệt vé trên màn hình. Khách chọn nơi lưu (tên mặc định `Ve-<PNR>.pdf`), app mở file sau khi lưu. Code: `app/src/booking/ticket_export.c`.
 
 Quy tắc khách: người lớn ≥ 12 tuổi (bắt buộc CCCD/hộ chiếu), trẻ em 2–11 tuổi (75% giá), em bé < 2 tuổi (10% giá, ngồi cùng người lớn, không có ghế). Tuổi tính theo **ngày bay**. Khách vãng lai đặt được; nếu đăng nhập thì đơn gắn với tài khoản.
 
@@ -105,9 +107,12 @@ Kịch bản demo tranh ghế: mở hai app, cùng chọn một chuyến và cù
 
 `full_setup.sql` trước đây thiếu bảng `Sessions` và `LoginAttempts` nên đăng nhập native lỗi trên DB tạo bằng file này; đã bổ sung.
 
-## 6. Chưa làm (để giai đoạn sau)
+## 6. Tiến độ phần mở rộng
 
-- Đặt vé khứ hồi; chọn ghế cho từng chặng.
-- Tra cứu đơn bằng PNR + email khi chưa đăng nhập (server đã kiểm tra theo cặp này, còn thiếu message `BOOKING_LOOKUP` và màn hình).
-- Hủy/đổi vé đã thanh toán, in PDF, gửi email vé điện tử (phần của Hiếu dùng dữ liệu `Tickets.ticket_code`, `Bookings.pnr`).
-- Push thông báo thay đổi chuyến bay; bảng `Notifications` đã nhận bản ghi `BOOKING_CONFIRMED` khi thành viên thanh toán.
+- [x] Tải vé điện tử về máy dạng PDF, ở bước Hoàn tất và trang Vé của tôi (01/12/2026).
+- [x] Ghim hàng nút "Tiếp tục" ở đáy mỗi bước đặt vé, nút bị khóa vẫn nhìn thấy (01/12/2026).
+- [ ] Đặt vé khứ hồi; chọn ghế cho từng chặng.
+- [ ] Tra cứu đơn bằng PNR + email khi chưa đăng nhập (server đã kiểm tra theo cặp này, còn thiếu message `BOOKING_LOOKUP` và màn hình). Tab "Quản lý đặt vé" ở trang chủ đang tắt chờ phần này.
+- [ ] Làm thủ tục trực tuyến (check-in). Tab "Làm thủ tục" ở trang chủ đang tắt chờ phần này.
+- [ ] Hủy/đổi vé đã thanh toán, gửi email vé điện tử (phần của Hiếu dùng dữ liệu `Tickets.ticket_code`, `Bookings.pnr`).
+- [ ] Push thông báo thay đổi chuyến bay; bảng `Notifications` đã nhận bản ghi `BOOKING_CONFIRMED` khi thành viên thanh toán.

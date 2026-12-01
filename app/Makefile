@@ -31,7 +31,8 @@ SRCS = src/main.c \
        src/pages/account_page.c src/pages/flights_page.c src/pages/tickets_page.c \
        src/booking/booking_draft.c src/booking/booking_flow.c src/booking/step_flight.c \
        src/booking/step_passengers.c src/booking/step_seats.c src/booking/step_payment.c \
-       src/booking/step_done.c src/booking/ticket_view.c
+       src/booking/step_done.c src/booking/ticket_view.c \
+       src/booking/ticket_export.c
 
 # Ảnh/CSS được nhúng vào chương trình bằng GResource
 RES_XML = resources/ltm.gresource.xml

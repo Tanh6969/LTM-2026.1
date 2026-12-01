@@ -5,6 +5,7 @@
  */
 #include "booking/booking_steps.h"
 
+#include "booking/ticket_export.h"
 #include "booking/ticket_view.h"
 #include "pages/home_page.h"
 #include "pages/tickets_page.h"
@@ -15,6 +16,7 @@
 static struct {
     GtkWidget *content;
     GtkWidget *my_tickets;
+    GtkWidget *download;  /**< nút Tải vé (PDF), xuất toàn bộ s5.content */
 } s5;
 
 static void on_home(GtkButton *button, gpointer app) {
@@ -79,7 +81,9 @@ void step_done_show(App *app, JsonObject *booking) {
     }
     gtk_box_append(GTK_BOX(s5.content), pay);
 
+    g_object_set_data_full(G_OBJECT(s5.download), "export-pnr", g_strdup(json_str(booking, "pnr")), g_free);
     gtk_widget_set_visible(s5.my_tickets, app->logged_in);
+    app_set_status(app, "Thanh toán thành công. Bấm \"Tải vé (PDF)\" để lưu vé điện tử về máy.");
 }
 
 GtkWidget *step_done_new(App *app) {
@@ -96,8 +100,10 @@ GtkWidget *step_done_new(App *app) {
     gtk_box_append(GTK_BOX(actions), ui_button("Về trang chủ", "secondary-button", G_CALLBACK(on_home), app));
     gtk_box_append(GTK_BOX(actions), ui_button("Đặt chuyến khác", "secondary-button", G_CALLBACK(on_other_flight), app));
     gtk_box_append(GTK_BOX(actions), ui_spacer());
-    s5.my_tickets = ui_button("Xem vé của tôi  ›", "primary-button", G_CALLBACK(tickets_page_open), app);
+    s5.my_tickets = ui_button("Xem vé của tôi  ›", "secondary-button", G_CALLBACK(tickets_page_open), app);
     gtk_box_append(GTK_BOX(actions), s5.my_tickets);
+    s5.download = ticket_export_button(app, s5.content, NULL, "primary-button");
+    gtk_box_append(GTK_BOX(actions), s5.download);
     gtk_box_append(GTK_BOX(step), actions);
     return step;
 }

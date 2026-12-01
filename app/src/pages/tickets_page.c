@@ -4,6 +4,7 @@
  */
 #include "pages/tickets_page.h"
 
+#include "booking/ticket_export.h"
 #include "booking/ticket_view.h"
 #include "net/protocol.h"
 #include "net/request.h"
@@ -43,8 +44,21 @@ static void on_history_reply(App *app, const NetReply *reply) {
         show_message("Bạn chưa có đơn đặt vé nào. Hãy tìm chuyến bay ở trang chủ.", "empty-state");
     } else {
         ui_clear_box(tp.list);
-        for (guint i = 0; i < n; i++)
-            gtk_box_append(GTK_BOX(tp.list), ticket_view_booking(json_array_get_object_element(items, i)));
+        for (guint i = 0; i < n; i++) {
+            JsonObject *booking = json_array_get_object_element(items, i);
+            GtkWidget *card = ticket_view_booking(booking);
+            if (g_strcmp0(json_str(booking, "status"), "confirmed") != 0) {
+                gtk_box_append(GTK_BOX(tp.list), card);
+                continue;
+            }
+            /* Đơn đã thanh toán: thêm nút tải vé ngay dưới thẻ (nút nằm ngoài thẻ nên không bị in vào PDF). */
+            GtkWidget *wrap = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+            gtk_box_append(GTK_BOX(wrap), card);
+            GtkWidget *download = ticket_export_button(app, card, json_str(booking, "pnr"), "secondary-button");
+            gtk_widget_set_halign(download, GTK_ALIGN_END);
+            gtk_box_append(GTK_BOX(wrap), download);
+            gtk_box_append(GTK_BOX(tp.list), wrap);
+        }
     }
     if (parser) g_object_unref(parser);
     app_set_status(app, "Đã tải danh sách vé.");

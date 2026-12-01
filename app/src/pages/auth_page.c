@@ -225,7 +225,7 @@ GtkWidget *auth_page_new(App *app, gboolean signup) {
     gtk_box_append(GTK_BOX(card), button);
 
     GtkWidget *link = ui_button(signup ? "Đã có tài khoản? Đăng nhập" : "Chưa có tài khoản? Đăng ký ngay",
-                                "text-button", G_CALLBACK(on_switch_page), app);
+                                "link-button", G_CALLBACK(on_switch_page), app);
     g_object_set_data(G_OBJECT(link), "page", (gpointer)(signup ? PAGE_LOGIN : PAGE_SIGNUP));
     gtk_widget_set_halign(link, GTK_ALIGN_CENTER);
     gtk_box_append(GTK_BOX(card), link);

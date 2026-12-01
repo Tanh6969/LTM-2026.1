@@ -48,6 +48,7 @@ sources = files(
   'src/booking/step_payment.c',
   'src/booking/step_done.c',
   'src/booking/ticket_view.c',
+  'src/booking/ticket_export.c',
 )
 
 executable('ltm-flight',
