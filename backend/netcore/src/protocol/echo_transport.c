@@ -86,7 +86,7 @@ int echo_recv_frame(int fd, echo_frame *frame, int timeout_ms) {
     memset(frame, 0, sizeof(*frame));
     int rc = recv_exact(fd, raw, sizeof(raw), timeout_ms, 1);
     if (rc != 0) return rc;
-    if (get16(raw) != ECHO_MAGIC || raw[2] != ECHO_VERSION || get32(raw + 16) > ECHO_MAX_PAYLOAD) return -1;
+    if (get16(raw) != ECHO_MAGIC || raw[2] != ECHO_VERSION || get32(raw + 16) > ECHO_MAX_PAYLOAD) return ECHO_RECV_BAD_HEADER;
     frame->header.flags = raw[3]; frame->header.type = get16(raw + 4); frame->header.app_type = get16(raw + 6); frame->header.crc32 = get32(raw + 20);
     frame->header.seq = get32(raw + 8); frame->header.ack = get32(raw + 12); frame->header.length = get32(raw + 16); frame->header.req_id = get64(raw + 24);
     if (frame->header.length) {
@@ -107,7 +107,7 @@ int echo_recv_frame(int fd, echo_frame *frame, int timeout_ms) {
         crc ^= frame->payload[i];
         for (unsigned bit = 0; bit < 8; ++bit) crc = (crc >> 1) ^ ((crc & 1u) ? 0xEDB88320u : 0u);
     }
-    if ((crc ^ 0xFFFFFFFFu) != expected) { echo_frame_free(frame); return -1; }
+    if ((crc ^ 0xFFFFFFFFu) != expected) { echo_frame_free(frame); return ECHO_RECV_BAD_CRC; }
     return 0;
 }
 

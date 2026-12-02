@@ -39,7 +39,15 @@ typedef struct {
 
 uint32_t echo_crc32(const uint8_t *data, size_t length);
 int echo_send_frame(int fd, const echo_header *header, const void *payload);
-/* 0=frame, 1=clean EOF, -1=protocol/socket error, -2=read timeout */
+/* Ma tra ve cua echo_recv_frame */
+#define ECHO_RECV_OK          0
+#define ECHO_RECV_EOF         1   /* ben kia dong sach se truoc khi gui khung moi */
+#define ECHO_RECV_ERROR      -1   /* loi socket, dong giua khung, het bo nho */
+#define ECHO_RECV_TIMEOUT    -2
+#define ECHO_RECV_BAD_HEADER -3   /* sai magic / version / length qua lon */
+#define ECHO_RECV_BAD_CRC    -4
+
+/* 0=frame, 1=clean EOF, <0 = loi (xem ECHO_RECV_*) */
 int echo_recv_frame(int fd, echo_frame *frame, int timeout_ms);
 void echo_frame_free(echo_frame *frame);
 

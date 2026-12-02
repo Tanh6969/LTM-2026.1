@@ -29,8 +29,10 @@ bin/echo_server: src/transport/echo_server.c $(ECHO_SRC) include/echo_transport.
 bin/echo_client: tools/echo_client.c $(ECHO_SRC) include/echo_transport.h | bin
 	$(CC) $(CFLAGS) -o $@ tools/echo_client.c $(ECHO_SRC)
 
-bin/bridge_gateway: src/transport/bridge_gateway.c $(ECHO_SRC) $(BRIDGE_SRC) include/echo_transport.h include/bridge.h | bin
-	$(CC) $(CFLAGS) -o $@ src/transport/bridge_gateway.c $(ECHO_SRC) $(BRIDGE_SRC)
+LOG_SRC = src/log/log.c
+
+bin/bridge_gateway: src/transport/bridge_gateway.c $(ECHO_SRC) $(BRIDGE_SRC) $(LOG_SRC) include/echo_transport.h include/bridge.h include/log.h | bin
+	$(CC) $(CFLAGS) -o $@ src/transport/bridge_gateway.c $(ECHO_SRC) $(BRIDGE_SRC) $(LOG_SRC)
 
 bin/lossy_proxy: tools/lossy_proxy.c | bin
 	$(CC) $(CFLAGS) -o $@ tools/lossy_proxy.c

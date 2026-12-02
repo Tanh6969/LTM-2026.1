@@ -3,3 +3,4 @@
 /logs/*
 !/logs/.gitkeep
 netcore/bin/
+netcore/logs/
