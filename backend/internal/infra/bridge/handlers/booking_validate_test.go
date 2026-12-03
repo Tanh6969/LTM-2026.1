@@ -95,11 +95,14 @@ func TestValidatePayment(t *testing.T) {
 }
 
 func TestCodesAndPrices(t *testing.T) {
-	if p := newPNR(); len(p) != 6 || strings.ContainsAny(p, "01IO") {
+	if p, err := newPNR(); err != nil || len(p) != 6 || strings.ContainsAny(p, "01IO") {
 		t.Fatalf("bad pnr %q", p)
 	}
-	if c := newTicketCode(); len(c) != 13 || c[0] != 'T' {
+	if c, err := formatTicketCode("738", 42); err != nil || c != "7380000000042" {
 		t.Fatalf("bad ticket code %q", c)
+	}
+	if _, err := formatTicketCode("VN", 42); err == nil {
+		t.Fatal("non-numeric airline prefix accepted")
 	}
 	if ticketPrice(1000000, "adult") != 1000000 || ticketPrice(1000000, "child") != 750000 || ticketPrice(1000000, "infant") != 100000 {
 		t.Fatal("wrong ticket price")

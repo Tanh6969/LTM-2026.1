@@ -56,4 +56,11 @@ func registerNativeBooking(r *bridge.Router, n *NativeStore) {
 		uid, _ := s.Identity()
 		return n.History(ctx, uid)
 	})
+	r.Handle(bridge.MsgTicketResend, bridge.AuthNone, func(ctx context.Context, s *bridge.Session, raw json.RawMessage) (any, error) {
+		var q bookingRefRequest
+		if err := decode(raw, &q); err != nil {
+			return nil, err
+		}
+		return n.ResendTicket(ctx, q)
+	})
 }

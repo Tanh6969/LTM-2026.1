@@ -113,6 +113,7 @@ func main() {
 			}
 		}
 	}()
+	go deps.Native.RunOutboxWorker(ctx)
 
 	log.Printf("bridge dang lang nghe tren %s %s (cho netcore ket noi)", cfg.BridgeNetwork, cfg.BridgeAddress)
 	if err := srv.ListenAndServe(ctx); err != nil {

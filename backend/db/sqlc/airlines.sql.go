@@ -12,23 +12,25 @@ import (
 )
 
 const createAirline = `-- name: CreateAirline :one
-INSERT INTO airlines (code, name, logo_url)
-VALUES ($1, $2, $3)
-RETURNING airline_id, code, name, logo_url
+INSERT INTO airlines (code, ticket_prefix, name, logo_url)
+VALUES ($1, $2, $3, $4)
+RETURNING airline_id, code, ticket_prefix, name, logo_url
 `
 
 type CreateAirlineParams struct {
-	Code    string      `json:"code"`
-	Name    string      `json:"name"`
-	LogoUrl pgtype.Text `json:"logo_url"`
+	Code         string      `json:"code"`
+	TicketPrefix string      `json:"ticket_prefix"`
+	Name         string      `json:"name"`
+	LogoUrl      pgtype.Text `json:"logo_url"`
 }
 
 func (q *Queries) CreateAirline(ctx context.Context, arg CreateAirlineParams) (Airline, error) {
-	row := q.db.QueryRow(ctx, createAirline, arg.Code, arg.Name, arg.LogoUrl)
+	row := q.db.QueryRow(ctx, createAirline, arg.Code, arg.TicketPrefix, arg.Name, arg.LogoUrl)
 	var i Airline
 	err := row.Scan(
 		&i.AirlineID,
 		&i.Code,
+		&i.TicketPrefix,
 		&i.Name,
 		&i.LogoUrl,
 	)
@@ -36,7 +38,7 @@ func (q *Queries) CreateAirline(ctx context.Context, arg CreateAirlineParams) (A
 }
 
 const getAirline = `-- name: GetAirline :one
-SELECT airline_id, code, name, logo_url FROM airlines
+SELECT airline_id, code, ticket_prefix, name, logo_url FROM airlines
 WHERE airline_id = $1
 LIMIT 1
 `
@@ -47,6 +49,7 @@ func (q *Queries) GetAirline(ctx context.Context, airlineID int64) (Airline, err
 	err := row.Scan(
 		&i.AirlineID,
 		&i.Code,
+		&i.TicketPrefix,
 		&i.Name,
 		&i.LogoUrl,
 	)
@@ -54,7 +57,7 @@ func (q *Queries) GetAirline(ctx context.Context, airlineID int64) (Airline, err
 }
 
 const listAirlines = `-- name: ListAirlines :many
-SELECT airline_id, code, name, logo_url FROM airlines
+SELECT airline_id, code, ticket_prefix, name, logo_url FROM airlines
 ORDER BY name
 `
 
@@ -70,6 +73,7 @@ func (q *Queries) ListAirlines(ctx context.Context) ([]Airline, error) {
 		if err := rows.Scan(
 			&i.AirlineID,
 			&i.Code,
+			&i.TicketPrefix,
 			&i.Name,
 			&i.LogoUrl,
 		); err != nil {

@@ -54,6 +54,9 @@ static GtkWidget *pass_footer_item(const char *caption, const char *value, const
 
 GtkWidget *ticket_view_pass(JsonObject *booking, JsonObject *ticket) {
     JsonObject *f = json_obj(booking, "flight");
+    JsonObject *return_f = json_obj(booking, "returnFlight");
+    if (return_f && g_strcmp0(json_str(ticket, "flightId"), json_str(return_f, "flightId")) == 0)
+        f = return_f;
     GtkWidget *pass = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_widget_add_css_class(pass, "boarding-pass");
     gtk_widget_set_size_request(pass, 520, -1);
@@ -139,6 +142,14 @@ GtkWidget *ticket_view_booking(JsonObject *booking) {
                                  day, dep, json_str(f, "airline"), json_str(f, "flightNumber"));
     gtk_box_append(GTK_BOX(card), ui_label(line, "flight-route"));
     g_free(line); g_free(dep); g_free(day);
+
+    JsonObject *back = json_obj(booking, "returnFlight");
+    if (back) {
+        char *back_line = g_strdup_printf("Chiều về: %s → %s · %s", json_str(back, "departureCity"),
+                                         json_str(back, "arrivalCity"), json_str(back, "flightNumber"));
+        gtk_box_append(GTK_BOX(card), ui_label(back_line, "flight-route"));
+        g_free(back_line);
+    }
 
     JsonArray *tickets = json_arr(booking, "tickets");
     guint n = tickets ? json_array_get_length(tickets) : 0;

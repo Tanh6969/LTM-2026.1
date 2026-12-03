@@ -48,6 +48,7 @@ psql "$DB_SOURCE" -f db/full_setup.sql
 | `000005_native_auth` | Bảng `Sessions`, `LoginAttempts` (đăng nhập, nối lại phiên) | Đăng nhập |
 | `000006_airports_compare` | Bảng `Airports`, hạng nhất, hành lý/phí đổi/hủy | Tìm kiếm, so sánh, đặt vé |
 | `000007_booking_flow` | Chỉ mục cho bộ nhả ghế hết hạn | Đặt vé |
+| `000008_ticket_outbox` | Mã vé 13 chữ số, TicketOutbox và SmsOutbox | Vé điện tử |
 
 Dự án không dùng công cụ migrate nên không có bảng ghi lại migration đã chạy; script nhận biết qua bảng/chỉ mục mà mỗi migration tạo ra. **Không** chạy `full_setup.sql` rồi lại chạy migration trên cùng DB. Khi thêm migration mới (`000008_...`), nhớ: (1) thêm dòng `apply` vào `db/apply_migrations.sh`; (2) cập nhật `db/full_setup.sql`; (3) thêm dòng vào bảng trên.
 
@@ -87,9 +88,24 @@ Hoặc bấm đúp `run-desktop.bat` ở thư mục gốc (sau khi đã build). 
 1. Thanh dưới cùng của app → **Kiểm tra kết nối** → "Đã kết nối server".
 2. Trang chủ: chọn Hà Nội → TP. Hồ Chí Minh, ngày mai → **Tìm chuyến**: có 6 chuyến của 4 hãng; tích 2–4 chuyến để **So sánh**.
 3. **Chọn chuyến** → nhập hành khách → chọn ghế → **Giữ ghế & thanh toán** → chọn thẻ `•••• 4242` → **Thanh toán** → nhận mã đặt chỗ. Kịch bản lỗi và tranh ghế: [LUONG-DAT-VE.md](LUONG-DAT-VE.md) mục 5.
-4. Đăng nhập `john.doe@example.com` / `123456` → **Vé của tôi**: thấy đơn mẫu `AB12CD` và các đơn vừa đặt.
+4. Đăng nhập `john.doe@example.com` / `123456` → **Vé của tôi**: thấy đơn mẫu `AB23CD` và các đơn vừa đặt.
 
 Ngày về ở form tìm kiếm chỉ để kiểm tra điều kiện ngày; app chưa có luồng đặt vé khứ hồi.
+
+### Vé điện tử và thông báo nội bộ
+
+Sau khi cập nhật code, chạy `./db/apply_migrations.sh` trên database hiện có **trước khi khởi động server**. Migration đổi cả mã vé cũ sang 13 chữ số; không chạy lại `full_setup.sql` trên DB cần giữ dữ liệu. Mỗi hãng có `ticket_prefix` 3 chữ số (có thể cấu hình trong bảng `Airlines`); 10 số sau lấy từ `ticket_number_seq`.
+
+`BOOKING_CREATE` hỗ trợ chiều về tùy chọn: thêm `returnFlightId` và `returnSeatCode` cho từng hành khách không phải em bé. Server kiểm tra chiều về đi ngược tuyến, khởi hành sau chiều đi, giữ ghế cả hai chuyến và tạo một mã vé cho mỗi hành khách mỗi chiều. Giao diện GTK hiện vẫn chỉ có luồng chọn chuyến một chiều; request hai chiều có thể gọi qua giao thức TCP.
+
+Sau `PAYMENT_PAY` thành công, worker Go tạo HTML (cột `TicketOutbox.html_content`) và PDF có QR cho từng mã vé (cột `pdf_path`, mặc định thư mục `backend/tickets/`). Không gửi email thật. Worker cũng ghi SMS mô phỏng vào log và `SmsOutbox`. Nếu tạo vé hoặc ghi SMS lỗi, mỗi tác vụ thử lại sau 5 giây, tối đa 3 lần rồi thành `failed`.
+
+`TICKET_RESEND` với `{pnr,email}` chỉ cho đơn `confirmed`, tạo tác vụ TicketOutbox và SmsOutbox mới từ các mã vé đã có; không thanh toán hoặc cấp mã lại. Mỗi đơn được gửi lại tối đa một lần mỗi phút. Trong app, vào **Vé của tôi → Gửi lại vé/SMS demo**; khách chưa đăng nhập có thể nhập PNR và email liên hệ tại đây. Có thể đặt `TICKET_OUTPUT_DIR` trước khi chạy Go server để đổi thư mục PDF; đặt `SMS_DEMO_FAIL=1` để thử nhánh SMS lỗi. Nút **Tải vé (PDF)** hiện có trên app vẫn xuất ảnh của giao diện; PDF có QR do server tạo được xem qua `TicketOutbox.pdf_path`.
+
+```sh
+psql "$DB_SOURCE" -c 'SELECT outbox_id,status,attempts,pdf_path FROM TicketOutbox ORDER BY outbox_id DESC LIMIT 5;'
+psql "$DB_SOURCE" -c 'SELECT sms_id,status,attempts,message FROM SmsOutbox ORDER BY sms_id DESC LIMIT 5;'
+```
 
 ## 4. Đổi đường dẫn/thư mục thì sửa gì
 

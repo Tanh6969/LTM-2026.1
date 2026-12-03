@@ -264,7 +264,7 @@ Toàn bộ FE đang gọi REST (`fetch`/`axios`) rải rác trong từng hook �
 
 **Cách dùng:**
 
-- Dựng DB mới kèm dữ liệu mẫu: `psql -U postgres -d <db> -f backend/db/full_setup.sql` (xóa và tạo lại bảng của dự án; chạy độc lập, không dùng chung với thư mục `migrations/` trên cùng một DB). Tài khoản mẫu `admin@qairlines.vn`, `john.doe@example.com`, `alice@example.com`, mật khẩu `123456`; PNR mẫu `AB12CD`, `GU35ST` (khách vãng lai), `PD77XY` (đang giữ chỗ).
+- Dựng DB mới kèm dữ liệu mẫu: `psql -U postgres -d <db> -f backend/db/full_setup.sql` (xóa và tạo lại bảng của dự án; chạy độc lập, không dùng chung với thư mục `migrations/` trên cùng một DB). Tài khoản mẫu `admin@qairlines.vn`, `john.doe@example.com`, `alice@example.com`, mật khẩu `123456`; PNR mẫu `AB23CD`, `GU35ST` (khách vãng lai), `PD77XY` (đang giữ chỗ).
 - Nâng cấp DB đang có theo từng bước: `backend/db/migrations/000003`–`000004`.
 - Lưu ý: code Go của Qairlines (sqlc đã sinh) sẽ không biên dịch được với query mới cho đến khi chạy lại `sqlc generate` và sửa các chỗ gọi, vì tên cột và tham số thay đổi.
 

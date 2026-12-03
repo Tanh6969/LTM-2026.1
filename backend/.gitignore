@@ -4,3 +4,4 @@
 !/logs/.gitkeep
 netcore/bin/
 netcore/logs/
+/tickets/

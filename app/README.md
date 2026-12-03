@@ -33,7 +33,7 @@ Máy chạy app cần GTK runtime/DLL tương ứng; file `.exe` đơn lẻ chư
 
 Video nền trang chủ nằm ở `assets/video.mp4` (chỉ dùng khi build có GStreamer; không có thì app trình chiếu ảnh). Có thể chỉ định file khác bằng biến `LTM_VIDEO`.
 
-Mặc định kết nối `127.0.0.1:9000`. Đặt `LTM_SERVER_HOST` và `LTM_SERVER_PORT` trước khi chạy nếu server ở máy khác hoặc trong WSL. Server Go cần migration tới `000007_booking_flow` (hoặc DB mới nạp `backend/db/full_setup.sql`).
+Mặc định kết nối `127.0.0.1:9000`. Đặt `LTM_SERVER_HOST` và `LTM_SERVER_PORT` trước khi chạy nếu server ở máy khác hoặc trong WSL. Server Go cần migration tới `000008_ticket_outbox` (hoặc DB mới nạp `backend/db/full_setup.sql`).
 
 ## Cấu trúc mã
 

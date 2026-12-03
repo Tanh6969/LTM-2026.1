@@ -494,10 +494,11 @@ func (ns NullUserRole) Value() (driver.Value, error) {
 }
 
 type Airline struct {
-	AirlineID int64       `json:"airline_id"`
-	Code      string      `json:"code"`
-	Name      string      `json:"name"`
-	LogoUrl   pgtype.Text `json:"logo_url"`
+	AirlineID    int64       `json:"airline_id"`
+	Code         string      `json:"code"`
+	TicketPrefix string      `json:"ticket_prefix"`
+	Name         string      `json:"name"`
+	LogoUrl      pgtype.Text `json:"logo_url"`
 }
 
 type Booking struct {

@@ -28,6 +28,30 @@ static void on_go_login(GtkButton *button, gpointer app) {
     app_show_page(app, PAGE_LOGIN);
 }
 
+static void on_resend_reply(App *app, const NetReply *reply) {
+    if (reply->error || reply->status) {
+        char *msg = fmt_reply_error(reply);
+        app_set_status(app, msg);
+        g_free(msg);
+    } else {
+        app_set_status(app, "Đã xếp hàng tạo lại PDF/QR và SMS mô phỏng. Xem TicketOutbox, SmsOutbox trên server.");
+    }
+}
+
+static void on_resend_clicked(GtkButton *button, gpointer data) {
+    App *app = data;
+    JsonBuilder *b = json_begin();
+    const char *pnr = g_object_get_data(G_OBJECT(button), "resend-pnr");
+    const char *email = g_object_get_data(G_OBJECT(button), "resend-email");
+    GtkWidget *pnr_entry = g_object_get_data(G_OBJECT(button), "resend-pnr-entry");
+    GtkWidget *email_entry = g_object_get_data(G_OBJECT(button), "resend-email-entry");
+    if (pnr_entry) pnr = gtk_editable_get_text(GTK_EDITABLE(pnr_entry));
+    if (email_entry) email = gtk_editable_get_text(GTK_EDITABLE(email_entry));
+    json_add_str(b, "pnr", pnr ? pnr : "");
+    json_add_str(b, "email", email ? email : "");
+    net_request(app, MSG_TICKET_RESEND, json_finish(b), on_resend_reply);
+}
+
 static void on_history_reply(App *app, const NetReply *reply) {
     if (reply->error || reply->status) {
         char *msg = fmt_reply_error(reply);
@@ -57,6 +81,11 @@ static void on_history_reply(App *app, const NetReply *reply) {
             GtkWidget *download = ticket_export_button(app, card, json_str(booking, "pnr"), "secondary-button");
             gtk_widget_set_halign(download, GTK_ALIGN_END);
             gtk_box_append(GTK_BOX(wrap), download);
+            GtkWidget *resend = ui_button("Gửi lại vé/SMS demo", "secondary-button", G_CALLBACK(on_resend_clicked), app);
+            g_object_set_data_full(G_OBJECT(resend), "resend-pnr", g_strdup(json_str(booking, "pnr")), g_free);
+            g_object_set_data_full(G_OBJECT(resend), "resend-email", g_strdup(json_str(json_obj(booking, "contact"), "email")), g_free);
+            gtk_widget_set_halign(resend, GTK_ALIGN_END);
+            gtk_box_append(GTK_BOX(wrap), resend);
             gtk_box_append(GTK_BOX(tp.list), wrap);
         }
     }
@@ -73,6 +102,19 @@ void tickets_page_open(GtkButton *button, gpointer data) {
         GtkWidget *box = ui_card("empty-card", 12);
         gtk_box_append(GTK_BOX(box), ui_label("Đăng nhập để xem các vé bạn đã đặt.", "card-title"));
         gtk_box_append(GTK_BOX(box), ui_label("Vé đặt khi chưa đăng nhập vẫn có hiệu lực; giữ lại mã đặt chỗ (PNR) và email liên hệ.", "muted"));
+        gtk_box_append(GTK_BOX(box), ui_label("Gửi lại vé/SMS mô phỏng bằng mã đặt chỗ và email liên hệ:", "muted"));
+        GtkWidget *pnr_entry = gtk_entry_new();
+        gtk_entry_set_placeholder_text(GTK_ENTRY(pnr_entry), "Mã đặt chỗ (PNR)");
+        gtk_box_append(GTK_BOX(box), pnr_entry);
+        GtkWidget *email_entry = gtk_entry_new();
+        gtk_entry_set_placeholder_text(GTK_ENTRY(email_entry), "Email liên hệ");
+        gtk_entry_set_input_purpose(GTK_ENTRY(email_entry), GTK_INPUT_PURPOSE_EMAIL);
+        gtk_box_append(GTK_BOX(box), email_entry);
+        GtkWidget *resend = ui_button("Gửi lại vé/SMS demo", "secondary-button", G_CALLBACK(on_resend_clicked), app);
+        g_object_set_data(G_OBJECT(resend), "resend-pnr-entry", pnr_entry);
+        g_object_set_data(G_OBJECT(resend), "resend-email-entry", email_entry);
+        gtk_widget_set_halign(resend, GTK_ALIGN_START);
+        gtk_box_append(GTK_BOX(box), resend);
         GtkWidget *login = ui_button("Đăng nhập", "primary-button", G_CALLBACK(on_go_login), app);
         gtk_widget_set_halign(login, GTK_ALIGN_START);
         gtk_box_append(GTK_BOX(box), login);

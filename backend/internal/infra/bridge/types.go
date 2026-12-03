@@ -38,6 +38,7 @@ const (
 
 	// Quan ly ve
 	MsgBookingHistory MsgType = 0x0502
+	MsgTicketResend   MsgType = 0x0503
 
 	// Push (server -> client, khong co req_id)
 	MsgSeatMapChanged MsgType = 0x0601
@@ -63,6 +64,7 @@ var msgNames = map[MsgType]string{
 	MsgBookingRelease: "BOOKING_RELEASE",
 	MsgPaymentPay:     "PAYMENT_PAY",
 	MsgBookingHistory: "BOOKING_HISTORY",
+	MsgTicketResend:   "TICKET_RESEND",
 	MsgSeatMapChanged: "SEAT_MAP_CHANGED",
 }
 

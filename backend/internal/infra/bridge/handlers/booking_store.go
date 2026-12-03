@@ -63,7 +63,7 @@ func expireHolds(ctx context.Context, q dbq) ([]int64, error) {
 		WITH expired AS (
 		  UPDATE Bookings SET status = 'expired'
 		  WHERE status = 'pending' AND hold_expires_at <= now()
-		  RETURNING booking_id, departure_flight_id
+		  RETURNING booking_id, departure_flight_id, return_flight_id
 		), tickets AS (
 		  UPDATE Tickets SET status = 'Cancelled'
 		  WHERE booking_id IN (SELECT booking_id FROM expired) AND status = 'Active'
@@ -73,7 +73,8 @@ func expireHolds(ctx context.Context, q dbq) ([]int64, error) {
 		  WHERE held_by_booking IN (SELECT booking_id FROM expired) AND status = 'held'
 		  RETURNING 1
 		)
-		SELECT DISTINCT departure_flight_id FROM expired`)
+		SELECT departure_flight_id FROM expired
+		UNION SELECT return_flight_id FROM expired WHERE return_flight_id IS NOT NULL`)
 	if err != nil {
 		return nil, err
 	}
@@ -228,12 +229,14 @@ func (n *NativeStore) CreateBooking(ctx context.Context, userID int64, q booking
 	// 2. Chuyen bay phai con mo ban va co hang ghe da chon.
 	flightID := int64(q.FlightID)
 	var departure time.Time
+	var arrival time.Time
 	var status string
+	var fromCity, toCity string
 	var fare int64
 	err = tx.QueryRow(ctx, `
-		SELECT f.departure_time, f.status::text, fa.price
+		SELECT f.departure_time, f.arrival_time, f.status::text, coalesce(f.departure_city,''), coalesce(f.arrival_city,''), fa.price
 		FROM Flights f JOIN FlightFares fa ON fa.flight_id = f.flight_id AND fa.class::text = $2
-		WHERE f.flight_id = $1`, flightID, q.Class).Scan(&departure, &status, &fare)
+		WHERE f.flight_id = $1`, flightID, q.Class).Scan(&departure, &arrival, &status, &fromCity, &toCity, &fare)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, notFound("FLIGHT_NOT_FOUND")
 	}
@@ -243,36 +246,39 @@ func (n *NativeStore) CreateBooking(ctx context.Context, userID int64, q booking
 	if status == "Cancelled" || !departure.After(time.Now()) {
 		return nil, conflict("FLIGHT_CLOSED")
 	}
+	returnID := int64(q.ReturnFlightID)
+	var returnFare int64
+	if returnID > 0 {
+		if returnID == flightID {
+			return nil, badRequest("INVALID_RETURN_FLIGHT")
+		}
+		var backDeparture time.Time
+		var backStatus, backFrom, backTo string
+		err = tx.QueryRow(ctx, `SELECT f.departure_time,f.status::text,coalesce(f.departure_city,''),coalesce(f.arrival_city,''),fa.price
+			FROM Flights f JOIN FlightFares fa ON fa.flight_id=f.flight_id AND fa.class::text=$2
+			WHERE f.flight_id=$1`, returnID, q.Class).Scan(&backDeparture, &backStatus, &backFrom, &backTo, &returnFare)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, notFound("RETURN_FLIGHT_NOT_FOUND")
+		}
+		if err != nil {
+			return nil, err
+		}
+		if backStatus == "Cancelled" || !backDeparture.After(arrival) || backFrom != toCity || backTo != fromCity {
+			return nil, conflict("INVALID_RETURN_FLIGHT")
+		}
+	}
 	if err := validateBookingRequest(&q, departure); err != nil {
 		return nil, err
 	}
 
-	// 3. Ghe phai ton tai va dung hang ghe khach da chon.
-	codes := make([]string, 0, len(q.Passengers))
-	for _, p := range q.Passengers {
-		if p.SeatCode != "" {
-			codes = append(codes, p.SeatCode)
-		}
+	// 3. Kiem tra ghe ca hai chieu (neu co).
+	legs := []bookingLeg{{flightID, fare, false}}
+	if returnID > 0 {
+		legs = append(legs, bookingLeg{returnID, returnFare, true})
 	}
-	rows, err := tx.Query(ctx, `SELECT seat_code, class::text FROM Seats WHERE flight_id = $1 AND seat_code = ANY($2)`, flightID, codes)
-	if err != nil {
-		return nil, err
-	}
-	seatClass := map[string]string{}
-	for rows.Next() {
-		var code, class string
-		if err := rows.Scan(&code, &class); err != nil {
-			rows.Close()
+	for _, leg := range legs {
+		if err := validateLegSeats(ctx, tx, leg.id, q.Class, legCodes(q.Passengers, leg.returnLeg)); err != nil {
 			return nil, err
-		}
-		seatClass[code] = class
-	}
-	rows.Close()
-	for _, c := range codes {
-		if cls, ok := seatClass[c]; !ok {
-			return nil, badRequest("SEAT_NOT_FOUND:" + c)
-		} else if cls != q.Class {
-			return nil, badRequest("SEAT_CLASS_MISMATCH:" + c)
 		}
 	}
 
@@ -280,6 +286,9 @@ func (n *NativeStore) CreateBooking(ctx context.Context, userID int64, q booking
 	var total int64
 	for _, p := range q.Passengers {
 		total += ticketPrice(fare, p.Type)
+		if returnID > 0 {
+			total += ticketPrice(returnFare, p.Type)
+		}
 	}
 	var owner any
 	if userID > 0 {
@@ -288,15 +297,24 @@ func (n *NativeStore) CreateBooking(ctx context.Context, userID int64, q booking
 	var bookingID int64
 	var pnr string
 	var holdUntil time.Time
+	tripType := "oneWay"
+	var returnValue any
+	if returnID > 0 {
+		tripType = "roundTrip"
+		returnValue = returnID
+	}
 	for attempt := 0; ; attempt++ {
-		pnr = newPNR()
+		pnr, err = newPNR()
+		if err != nil {
+			return nil, err
+		}
 		err = tx.QueryRow(ctx, `
 			INSERT INTO Bookings (pnr, user_id, contact_name, contact_email, contact_phone, trip_type,
-			                      departure_flight_id, status, total_amount, hold_expires_at)
-			VALUES ($1, $2, $3, $4, $5, 'oneWay', $6, 'pending', $7, now() + make_interval(mins => $8))
+			                      departure_flight_id, return_flight_id, status, total_amount, hold_expires_at)
+			VALUES ($1, $2, $3, $4, $5, $6::trip_type, $7, $8, 'pending', $9, now() + make_interval(mins => $10))
 			ON CONFLICT (pnr) DO NOTHING
 			RETURNING booking_id, hold_expires_at`,
-			pnr, owner, q.Contact.Name, q.Contact.Email, q.Contact.Phone, flightID, total, holdMinutes).
+			pnr, owner, q.Contact.Name, q.Contact.Email, q.Contact.Phone, tripType, flightID, returnValue, total, holdMinutes).
 			Scan(&bookingID, &holdUntil)
 		if err == nil {
 			break
@@ -306,81 +324,73 @@ func (n *NativeStore) CreateBooking(ctx context.Context, userID int64, q booking
 		}
 	}
 
-	// 5. GIU GHE nguyen tu. Ghe nao khong cap nhat duoc nghia la vua bi nguoi khac giu.
-	rows, err = tx.Query(ctx, `
-		UPDATE Seats SET status = 'held', held_until = $4, held_by_booking = $3
-		WHERE flight_id = $1 AND seat_code = ANY($2)
-		  AND (status = 'available' OR (status = 'held' AND (held_until IS NULL OR held_until <= now())))
-		RETURNING seat_code, seat_id`, flightID, codes, bookingID, holdUntil)
-	if err != nil {
-		return nil, err
-	}
-	seatID := map[string]int64{}
-	for rows.Next() {
-		var code string
-		var id int64
-		if err := rows.Scan(&code, &id); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		seatID[code] = id
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	if len(seatID) != len(codes) {
-		taken := make([]string, 0)
-		for _, c := range codes {
-			if _, ok := seatID[c]; !ok {
-				taken = append(taken, c)
-			}
-		}
-		return nil, conflict("SEAT_TAKEN:" + strings.Join(taken, ","))
-	}
-
-	// 6. Tao ve + thong tin hanh khach (snapshot tai thoi diem dat).
-	tickets := make([]map[string]any, 0, len(q.Passengers))
-	for _, p := range q.Passengers {
-		code := newTicketCode()
-		price := ticketPrice(fare, p.Type)
-		var seat any
-		if p.SeatCode != "" {
-			seat = seatID[p.SeatCode]
-		}
-		var ticketID int64
-		err := tx.QueryRow(ctx, `
-			INSERT INTO Tickets (ticket_code, seat_id, flight_class, price, status, booking_id, flight_id)
-			VALUES ($1, $2, $3, $4, 'Active', $5, $6) RETURNING ticket_id`,
-			code, seat, q.Class, price, bookingID, flightID).Scan(&ticketID)
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
-			return nil, conflict("SEAT_TAKEN:" + p.SeatCode)
-		}
+	// 5. Giu ghe tung chieu trong cung transaction.
+	seatIDs := make(map[int64]map[string]int64, len(legs))
+	for _, leg := range legs {
+		ids, err := holdLegSeats(ctx, tx, leg.id, legCodes(q.Passengers, leg.returnLeg), bookingID, holdUntil)
 		if err != nil {
 			return nil, err
 		}
-		dob, _ := time.Parse("2006-01-02", p.BirthDate)
-		var idNumber any
-		if p.IDNumber != "" {
-			idNumber = p.IDNumber
-		}
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO TicketOwnerSnapshots (ticket_id, first_name, last_name, gender, date_of_birth, identification_number)
-			VALUES ($1, $2, $3, $4, $5, $6)`,
-			ticketID, p.FirstName, p.LastName, p.Gender, dob, idNumber); err != nil {
+		seatIDs[leg.id] = ids
+	}
+
+	// 6. Tao ve + thong tin hanh khach (snapshot tai thoi diem dat).
+	tickets := make([]map[string]any, 0, len(q.Passengers)*len(legs))
+	for _, leg := range legs {
+		var prefix string
+		if err := tx.QueryRow(ctx, `SELECT a.ticket_prefix FROM Flights f JOIN Airlines a ON a.airline_id=f.airline_id WHERE f.flight_id=$1`, leg.id).Scan(&prefix); err != nil {
 			return nil, err
 		}
-		tickets = append(tickets, map[string]any{
-			"ticketCode": code, "passengerName": p.LastName + " " + p.FirstName,
-			"type": p.Type, "seatCode": p.SeatCode, "class": q.Class, "price": price,
-		})
+		for _, p := range q.Passengers {
+			var serial int64
+			if err := tx.QueryRow(ctx, `SELECT nextval('ticket_number_seq')`).Scan(&serial); err != nil {
+				return nil, err
+			}
+			code, err := formatTicketCode(prefix, serial)
+			if err != nil {
+				return nil, err
+			}
+			price := ticketPrice(leg.fare, p.Type)
+			seatCode := p.SeatCode
+			if leg.returnLeg {
+				seatCode = p.ReturnSeatCode
+			}
+			var seat any
+			if seatCode != "" {
+				seat = seatIDs[leg.id][seatCode]
+			}
+			var ticketID int64
+			err = tx.QueryRow(ctx, `INSERT INTO Tickets(ticket_code,seat_id,flight_class,price,status,booking_id,flight_id)
+				VALUES($1,$2,$3,$4,'Active',$5,$6) RETURNING ticket_id`, code, seat, q.Class, price, bookingID, leg.id).Scan(&ticketID)
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+				return nil, conflict("SEAT_TAKEN:" + seatCode)
+			}
+			if err != nil {
+				return nil, err
+			}
+			dob, _ := time.Parse("2006-01-02", p.BirthDate)
+			var idNumber any
+			if p.IDNumber != "" {
+				idNumber = p.IDNumber
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO TicketOwnerSnapshots(ticket_id,first_name,last_name,gender,date_of_birth,identification_number)
+				VALUES($1,$2,$3,$4,$5,$6)`, ticketID, p.FirstName, p.LastName, p.Gender, dob, idNumber); err != nil {
+				return nil, err
+			}
+			tickets = append(tickets, map[string]any{"ticketCode": code, "passengerName": p.LastName + " " + p.FirstName,
+				"type": p.Type, "seatCode": seatCode, "class": q.Class, "price": price, "flightId": fmt.Sprint(leg.id)})
+		}
 	}
 
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err
 	}
-	n.seatMapChanged(append(expiredFlights, flightID)...)
+	changedFlights := append(expiredFlights, flightID)
+	if returnID > 0 {
+		changedFlights = append(changedFlights, returnID)
+	}
+	n.seatMapChanged(changedFlights...)
 	return map[string]any{
 		"bookingId": fmt.Sprint(bookingID), "pnr": pnr, "status": "pending",
 		"holdExpiresAt": holdUntil.Format(time.RFC3339), "holdMinutes": holdMinutes,
@@ -417,6 +427,10 @@ func (n *NativeStore) ReleaseBooking(ctx context.Context, q bookingRefRequest) (
 	if err != nil {
 		return nil, err
 	}
+	var returnFlightID *int64
+	if err := tx.QueryRow(ctx, `SELECT return_flight_id FROM Bookings WHERE booking_id=$1`, id).Scan(&returnFlightID); err != nil {
+		return nil, err
+	}
 	if status == "confirmed" {
 		return nil, conflict("BOOKING_CONFIRMED")
 	}
@@ -436,7 +450,11 @@ func (n *NativeStore) ReleaseBooking(ctx context.Context, q bookingRefRequest) (
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err
 	}
-	n.seatMapChanged(flightID)
+	if returnFlightID != nil {
+		n.seatMapChanged(flightID, *returnFlightID)
+	} else {
+		n.seatMapChanged(flightID)
+	}
 	return map[string]any{"pnr": q.PNR, "status": status}, nil
 }
 
@@ -484,7 +502,8 @@ func (n *NativeStore) Pay(ctx context.Context, q paymentRequest) (map[string]any
 
 	var amount int64
 	var userID *int64
-	if err := tx.QueryRow(ctx, `SELECT total_amount, user_id FROM Bookings WHERE booking_id = $1`, id).Scan(&amount, &userID); err != nil {
+	var returnFlightID *int64
+	if err := tx.QueryRow(ctx, `SELECT total_amount, user_id, return_flight_id FROM Bookings WHERE booking_id = $1`, id).Scan(&amount, &userID, &returnFlightID); err != nil {
 		return nil, err
 	}
 
@@ -520,6 +539,9 @@ func (n *NativeStore) Pay(ctx context.Context, q paymentRequest) (map[string]any
 			return nil, err
 		}
 	}
+	if err := enqueueTicketNotices(ctx, tx, id, false); err != nil {
+		return nil, err
+	}
 	summary, err := loadBookingSummary(ctx, tx, id)
 	if err != nil {
 		return nil, err
@@ -527,7 +549,11 @@ func (n *NativeStore) Pay(ctx context.Context, q paymentRequest) (map[string]any
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err
 	}
-	n.seatMapChanged(flightID)
+	if returnFlightID != nil {
+		n.seatMapChanged(flightID, *returnFlightID)
+	} else {
+		n.seatMapChanged(flightID)
+	}
 	return summary, nil
 }
 
@@ -538,13 +564,14 @@ func (n *NativeStore) Pay(ctx context.Context, q paymentRequest) (map[string]any
 func loadBookingSummary(ctx context.Context, q dbq, bookingID int64) (map[string]any, error) {
 	var pnr, status, name, email, phone string
 	var total, flightID int64
+	var returnFlightID *int64
 	var created time.Time
 	var holdUntil *time.Time
 	err := q.QueryRow(ctx, `
 		SELECT pnr, status::text, total_amount, contact_name, contact_email, contact_phone,
-		       hold_expires_at, created_at, departure_flight_id
+		       hold_expires_at, created_at, departure_flight_id, return_flight_id
 		FROM Bookings WHERE booking_id = $1`, bookingID).
-		Scan(&pnr, &status, &total, &name, &email, &phone, &holdUntil, &created, &flightID)
+		Scan(&pnr, &status, &total, &name, &email, &phone, &holdUntil, &created, &flightID, &returnFlightID)
 	if err != nil {
 		return nil, err
 	}
@@ -556,8 +583,9 @@ func loadBookingSummary(ctx context.Context, q dbq, bookingID int64) (map[string
 	rows, err := q.Query(ctx, `
 		SELECT t.ticket_code, t.flight_class::text, t.price, t.status::text, coalesce(s.seat_code, ''),
 		       coalesce(o.first_name, ''), coalesce(o.last_name, ''), coalesce(o.gender::text, 'Other'),
-		       coalesce(o.date_of_birth::text, '')
+		       coalesce(o.date_of_birth::text, ''),t.flight_id,f.departure_time
 		FROM Tickets t
+		JOIN Flights f ON f.flight_id=t.flight_id
 		LEFT JOIN Seats s ON s.seat_id = t.seat_id
 		LEFT JOIN TicketOwnerSnapshots o ON o.ticket_id = t.ticket_id
 		WHERE t.booking_id = $1 ORDER BY t.ticket_id`, bookingID)
@@ -567,15 +595,16 @@ func loadBookingSummary(ctx context.Context, q dbq, bookingID int64) (map[string
 	tickets := make([]map[string]any, 0)
 	for rows.Next() {
 		var code, class, tstatus, seat, first, last, gender, birth string
-		var price int64
-		if err := rows.Scan(&code, &class, &price, &tstatus, &seat, &first, &last, &gender, &birth); err != nil {
+		var price, ticketFlightID int64
+		var ticketDeparture time.Time
+		if err := rows.Scan(&code, &class, &price, &tstatus, &seat, &first, &last, &gender, &birth, &ticketFlightID, &ticketDeparture); err != nil {
 			rows.Close()
 			return nil, err
 		}
 		tickets = append(tickets, map[string]any{
 			"ticketCode": code, "class": class, "price": price, "status": tstatus, "seatCode": seat,
 			"passengerName": strings.TrimSpace(last + " " + first), "gender": gender,
-			"type": passengerTypeFromBirth(birth, f.Departure.In(ictZone)),
+			"type": passengerTypeFromBirth(birth, ticketDeparture.In(ictZone)), "flightId": fmt.Sprint(ticketFlightID),
 		})
 	}
 	rows.Close()
@@ -588,6 +617,13 @@ func loadBookingSummary(ctx context.Context, q dbq, bookingID int64) (map[string
 		"currency": "VND", "createdAt": created.Format(time.RFC3339),
 		"contact": map[string]string{"name": name, "email": email, "phone": phone},
 		"flight":  f.toJSON(), "tickets": tickets,
+	}
+	if returnFlightID != nil {
+		back, err := loadFlight(ctx, q, *returnFlightID)
+		if err != nil {
+			return nil, err
+		}
+		out["returnFlight"] = back.toJSON()
 	}
 	if holdUntil != nil {
 		out["holdExpiresAt"] = holdUntil.Format(time.RFC3339)

@@ -35,6 +35,7 @@
 #define MSG_BOOKING_RELEASE  0x0303  /**< nhả ghế của đơn chưa thanh toán */
 #define MSG_PAYMENT_PAY      0x0401  /**< thanh toán mô phỏng, chốt ghế */
 #define MSG_BOOKING_HISTORY  0x0502  /**< danh sách vé của tài khoản */
+#define MSG_TICKET_RESEND    0x0503  /**< {pnr,email}: tao HTML/PDF QR va SMS mo phong moi */
 
 /* ---- Push từ server (không có req_id) ---- */
 #define PUSH_SEAT_MAP_CHANGED 0x0601 /**< {flightId}: sơ đồ ghế chuyến này vừa đổi */

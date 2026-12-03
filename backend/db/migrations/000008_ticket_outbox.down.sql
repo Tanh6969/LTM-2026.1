@@ -1,0 +1,5 @@
+DROP TABLE IF EXISTS SmsOutbox;
+DROP TABLE IF EXISTS TicketOutbox;
+ALTER TABLE Tickets DROP CONSTRAINT IF EXISTS tickets_code_digits;
+DROP SEQUENCE IF EXISTS ticket_number_seq;
+ALTER TABLE Airlines DROP COLUMN IF EXISTS ticket_prefix;

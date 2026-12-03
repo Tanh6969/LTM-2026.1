@@ -1,6 +1,6 @@
 -- name: CreateAirline :one
-INSERT INTO airlines (code, name, logo_url)
-VALUES ($1, $2, $3)
+INSERT INTO airlines (code, ticket_prefix, name, logo_url)
+VALUES ($1, $2, $3, $4)
 RETURNING *;
 
 -- name: GetAirline :one

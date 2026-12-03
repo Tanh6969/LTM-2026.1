@@ -9,6 +9,8 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"io"
+	"math/big"
 	"regexp"
 	"strings"
 	"time"
@@ -35,20 +37,22 @@ type contactInput struct {
 }
 
 type passengerInput struct {
-	Type      string `json:"type"` // adult | child | infant
-	FirstName string `json:"firstName"`
-	LastName  string `json:"lastName"`
-	Gender    string `json:"gender"`      // Male | Female | Other
-	BirthDate string `json:"dateOfBirth"` // YYYY-MM-DD
-	IDNumber  string `json:"idNumber"`    // CCCD/ho chieu, bat buoc voi nguoi lon
-	SeatCode  string `json:"seatCode"`    // em be ngoi cung nguoi lon nen de trong
+	Type           string `json:"type"` // adult | child | infant
+	FirstName      string `json:"firstName"`
+	LastName       string `json:"lastName"`
+	Gender         string `json:"gender"`         // Male | Female | Other
+	BirthDate      string `json:"dateOfBirth"`    // YYYY-MM-DD
+	IDNumber       string `json:"idNumber"`       // CCCD/ho chieu, bat buoc voi nguoi lon
+	SeatCode       string `json:"seatCode"`       // em be ngoi cung nguoi lon nen de trong
+	ReturnSeatCode string `json:"returnSeatCode"` // ghe chieu ve, neu co returnFlightId
 }
 
 type bookingCreateRequest struct {
-	FlightID   flexInt64        `json:"flightId"`
-	Class      string           `json:"class"`
-	Contact    contactInput     `json:"contact"`
-	Passengers []passengerInput `json:"passengers"`
+	FlightID       flexInt64        `json:"flightId"`
+	ReturnFlightID flexInt64        `json:"returnFlightId"`
+	Class          string           `json:"class"`
+	Contact        contactInput     `json:"contact"`
+	Passengers     []passengerInput `json:"passengers"`
 }
 
 type bookingRefRequest struct {
@@ -112,6 +116,9 @@ func validateBookingRequest(q *bookingCreateRequest, departure time.Time) error 
 	if q.FlightID <= 0 {
 		return badRequest("FLIGHT_NOT_FOUND")
 	}
+	if q.ReturnFlightID < 0 {
+		return badRequest("INVALID_RETURN_FLIGHT")
+	}
 	if q.Class == "" {
 		q.Class = "economy"
 	}
@@ -136,6 +143,7 @@ func validateBookingRequest(q *bookingCreateRequest, departure time.Time) error 
 		p.LastName = strings.TrimSpace(p.LastName)
 		p.IDNumber = strings.TrimSpace(p.IDNumber)
 		p.SeatCode = strings.ToUpper(strings.TrimSpace(p.SeatCode))
+		p.ReturnSeatCode = strings.ToUpper(strings.TrimSpace(p.ReturnSeatCode))
 
 		if p.FirstName == "" || len(p.FirstName) > 100 {
 			return passengerError(i, "firstName")
@@ -179,7 +187,7 @@ func validateBookingRequest(q *bookingCreateRequest, departure time.Time) error 
 
 		// Em be khong co ghe rieng; nguoi lon/tre em bat buoc co ghe va khong trung nhau.
 		if p.Type == "infant" {
-			if p.SeatCode != "" {
+			if p.SeatCode != "" || p.ReturnSeatCode != "" {
 				return passengerError(i, "seatCode")
 			}
 			continue
@@ -191,6 +199,17 @@ func validateBookingRequest(q *bookingCreateRequest, departure time.Time) error 
 			return badRequest("SEAT_DUPLICATE:" + p.SeatCode)
 		}
 		seen[p.SeatCode] = true
+		if q.ReturnFlightID > 0 {
+			if !seatCodePattern.MatchString(p.ReturnSeatCode) {
+				return badRequest(fmt.Sprintf("RETURN_SEAT_REQUIRED:%d", i+1))
+			}
+			if seen["return:"+p.ReturnSeatCode] {
+				return badRequest("RETURN_SEAT_DUPLICATE:" + p.ReturnSeatCode)
+			}
+			seen["return:"+p.ReturnSeatCode] = true
+		} else if p.ReturnSeatCode != "" {
+			return passengerError(i, "returnSeatCode")
+		}
 	}
 	if adults < 1 || adults+children > 9 || infants > adults {
 		return badRequest("INVALID_PASSENGERS")
@@ -252,21 +271,25 @@ func validatePayment(q *paymentRequest) (provider string, declined string, err e
 // pnrAlphabet bo cac ky tu de nham (0/O, 1/I).
 const pnrAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
-func newPNR() string {
-	var b [6]byte
-	_, _ = rand.Read(b[:])
+func newPNR() (string, error) { return newPNRFrom(rand.Reader) }
+
+func newPNRFrom(source io.Reader) (string, error) {
 	out := make([]byte, 6)
-	for i, v := range b {
-		out[i] = pnrAlphabet[int(v)%len(pnrAlphabet)]
+	for i := range out {
+		v, err := rand.Int(source, big.NewInt(int64(len(pnrAlphabet))))
+		if err != nil {
+			return "", err
+		}
+		out[i] = pnrAlphabet[v.Int64()]
 	}
-	return string(out)
+	return string(out), nil
 }
 
-// newTicketCode: "T" + 12 ky tu hex in hoa (vua cot VARCHAR(13)).
-func newTicketCode() string {
-	var b [6]byte
-	_, _ = rand.Read(b[:])
-	return "T" + strings.ToUpper(hex.EncodeToString(b[:]))
+func formatTicketCode(prefix string, serial int64) (string, error) {
+	if len(prefix) != 3 || strings.Trim(prefix, "0123456789") != "" || serial < 1 || serial > 9999999999 {
+		return "", fmt.Errorf("invalid ticket prefix or sequence")
+	}
+	return fmt.Sprintf("%s%010d", prefix, serial), nil
 }
 
 func newPaymentRef() string {
