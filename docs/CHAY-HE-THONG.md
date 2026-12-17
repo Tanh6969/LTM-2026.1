@@ -54,6 +54,16 @@ Dự án không dùng công cụ migrate nên không có bảng ghi lại migrat
 
 Hành lý, phí đổi/hủy là chính sách mẫu trong bảng `FlightFares`, sửa trực tiếp trong DB được.
 
+### 1.3. Lịch bay dày đến cuối năm (dữ liệu demo)
+
+`full_setup.sql` chỉ sinh 7 ngày tính từ lúc chạy, nên sau một tuần tìm kiếm sẽ không còn chuyến nào. Chạy thêm script sau (sau `full_setup.sql` hoặc `apply_migrations.sh`; không xóa dữ liệu cũ, chạy lại được):
+
+```sh
+psql "$DB_SOURCE" -v ON_ERROR_STOP=1 -f db/seed_flights_cuoi_nam.sql
+```
+
+Kết quả: 20 chuyến mỗi ngày (khoảng 300 chuyến) trên 6 sân bay, 4 hãng, tuyến nào cũng có chiều về để thử khứ hồi, từ hôm nay đến hết 31/12/2026. Chạy mất khoảng 15 giây. Mỗi chuyến chưa bay được đặt sẵn khoảng 25–93% ghế: đông hơn vào cuối tuần, dịp Giáng sinh/cuối năm và giờ cao điểm; khoảng 1/20 số chuyến gần kín (96%). Ghế đã đặt được gom theo hàng thành các đơn 1–3 khách đã thanh toán. Đơn seed là khách vãng lai, không gắn vào tài khoản mẫu và không gửi email vé. Muốn sinh lịch xa hơn thì đổi ngày cuối trong bảng `_seed_range` ở đầu script.
+
 ## 2. Chạy ba tiến trình
 
 Terminal 1 (WSL) — Go server, cũng chạy bộ nhả ghế hết hạn mỗi 30 giây:
