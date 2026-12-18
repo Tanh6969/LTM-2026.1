@@ -1,20 +1,22 @@
 /*
- * test_bridge.c - Kiem tra dong goi/giai ma header cua bridge
+ * test_bridge.c - Kiểm tra đóng gói/giải mã header của bridge.
  *
- * Quan trong: cac byte "mong doi" ben duoi la BAN SAO tung byte voi test ben Go
- * (internal/infra/bridge/protocol_test.go, TestEncodeDecodeRoundTrip). Hai ben cung dung
- * mot chuoi byte nghia la C va Go hieu header giong nhau.
+ * Quan trọng: các byte "mong đợi" bên dưới là BẢN SAO từng byte với test bên Go
+ * (internal/infra/bridge/protocol_test.go, TestEncodeDecodeRoundTrip). Hai bên cùng dùng
+ * một chuỗi byte nghĩa là C và Go hiểu header giống nhau.
  *
- * Bien dich va chay: make test
+ * Biên dịch và chạy: make test
  */
 
-#include <stdio.h>
-#include <string.h>
+#include <stdio.h>    /* printf() in kết quả. */
+#include <string.h>   /* memcmp() so sánh từng byte. */
 
-#include "bridge.h"
+#include "bridge.h"   /* bridge_encode_header(), bridge_decode_header(), BRIDGE_*. */
 
-static int failures = 0;
+static int failures = 0;   /* số kiểm tra thất bại; khác 0 thì chương trình trả mã lỗi 1 */
 
+/* CHECK: điều kiện sai thì in dòng lỗi và đếm, nhưng vẫn chạy tiếp các kiểm tra khác.
+ * Bọc trong do { } while (0) để macro dùng an toàn như một câu lệnh (kể cả sau if không ngoặc). */
 #define CHECK(cond, msg)                                   \
     do {                                                   \
         if (!(cond)) {                                     \
@@ -23,7 +25,8 @@ static int failures = 0;
         }                                                  \
     } while (0)
 
-/* header giong test ben Go: kind=REQUEST, type=AUTH_LOGIN, conn=7, req=0x0102030405060708, length=33 */
+/* Header giống test bên Go: kind=REQUEST, type=AUTH_LOGIN, conn=7, req=0x0102030405060708, length=33.
+ * Mảng want viết tay theo bảng offset trong bridge.h: magic, version, kind, type, status, conn, req, length. */
 static void test_encode_matches_go(void) {
     bridge_header h = {BRIDGE_REQUEST, MSG_AUTH_LOGIN, 0, 7, 0x0102030405060708ULL, 33};
     uint8_t out[BRIDGE_HEADER_SIZE];
@@ -37,6 +40,7 @@ static void test_encode_matches_go(void) {
     CHECK(memcmp(out, want, sizeof(want)) == 0, "header C phai trung tung byte voi header Go");
 }
 
+/* Mã hóa rồi giải mã phải ra đúng giá trị ban đầu, kể cả các giá trị lớn nhất. */
 static void test_round_trip(void) {
     bridge_header in = {BRIDGE_RESPONSE, MSG_FLIGHT_SEARCH, 404, 0xFFFFFFFFu, 0xFFFFFFFFFFFFFFFFULL, 1024};
     uint8_t buf[BRIDGE_HEADER_SIZE];
@@ -48,6 +52,7 @@ static void test_round_trip(void) {
     CHECK(out.conn_id == in.conn_id && out.req_id == in.req_id && out.length == in.length, "conn/req/length");
 }
 
+/* Header hỏng (sai magic, sai version, length quá lớn) phải bị từ chối. */
 static void test_decode_rejects_bad_input(void) {
     bridge_header h = {BRIDGE_REQUEST, MSG_SYS_HEALTH, 0, 1, 1, 0};
     uint8_t buf[BRIDGE_HEADER_SIZE];

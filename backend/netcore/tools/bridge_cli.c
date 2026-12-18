@@ -1,44 +1,45 @@
 /*
- * bridge_cli.c - Client console de thu duong noi bo netcore <-> Go
+ * bridge_cli.c - Client console để thử đường nội bộ netcore <-> Go (không qua gateway).
  *
- * Chuc nang: ket noi toi server Go (cong bridge), gui yeu cau nghiep vu bang khung
- * theo docs/BRIDGE-PROTOCOL.md va in phan hoi. Dong vai "netcore" cho mot client duy nhat
- * (conn_id = 1), dung de kiem tra Go + usecase + DB hoat dong truoc khi netcore day du hoan thanh.
+ * Chức năng: kết nối thẳng tới server Go (cổng bridge 9100), gửi yêu cầu nghiệp vụ bằng
+ * khung 24 byte theo docs/BRIDGE-PROTOCOL.md và in phản hồi. Đóng vai "gateway" cho một
+ * client duy nhất (conn_id = 1), dùng để kiểm tra Go + usecase + DB hoạt động độc lập.
  *
- * Luong hoat dong:
- *   connect() -> gui CONN_OPEN -> lap: doc lenh -> gui REQUEST -> doi RESPONSE -> in ra
+ * Luồng hoạt động:
+ *   connect() -> gửi CONN_OPEN -> lặp: đọc lệnh -> gửi REQUEST -> đợi RESPONSE -> in ra
+ *             -> gửi CONN_CLOSE -> close()
  *
- * Bien dich: make            (tu thu muc netcore)
- * Chay     : ./bin/bridge_cli [-q] [ip] [port]   (mac dinh 127.0.0.1 9100)
- *            -q : khong in loi nhac/nhac lenh, tien cho chay bang kich ban (pipe)
- * Lenh     : go "help" khi dang chay
+ * Biên dịch: make            (từ thư mục netcore)
+ * Chạy     : ./bin/bridge_cli [-q] [ip] [port]   (mặc định 127.0.0.1 9100)
+ *            -q : không in lời nhắc/nhắc lệnh, tiện cho chạy bằng kịch bản (pipe)
+ * Lệnh     : gõ "help" khi đang chạy
  */
 
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <unistd.h>
-#include <time.h>
-#include <ctype.h>
-#include <sys/types.h>
-#include <sys/socket.h>   /* send() */
+#include <stdio.h>        /* printf(), fgets(), snprintf(), fflush(). */
+#include <stdlib.h>       /* atoi(), strtol(), strtoul(). */
+#include <string.h>       /* strcmp(), strncmp(), strlen(), strcspn(), memset(). */
+#include <unistd.h>       /* close(), usleep() tạo độ trễ khi gửi từng byte. */
+#include <time.h>         /* clock_gettime() đo độ trễ phản hồi. */
+#include <ctype.h>        /* isspace() khi tách lệnh thành từ. */
+#include <sys/types.h>    /* ssize_t. */
+#include <sys/socket.h>   /* send() gửi byte lẻ (lệnh slow, badframe). */
 
-#include "bridge.h"
+#include "bridge.h"       /* bridge_connect(), bridge_send_frame(), bridge_recv_frame(), MSG_*, BRIDGE_*. */
 
 #define DEFAULT_ADDR "127.0.0.1"
 #define DEFAULT_PORT 9100
-#define LINE_SIZE    4096
-#define MAX_ARGS     16
-#define JSON_SIZE    8192   /* du cho 4 truong x 1024 byte da escape + khung JSON */
+#define LINE_SIZE    4096   /* độ dài tối đa một dòng lệnh */
+#define MAX_ARGS     16     /* số từ tối đa trong một lệnh */
+#define JSON_SIZE    8192   /* đủ cho 4 trường x 1024 byte đã escape + khung JSON */
 
-static int      g_fd       = -1;
-static uint32_t g_conn_id  = 1;     /* mot client duy nhat nen chon conn_id co dinh */
-static uint64_t g_next_req = 1;     /* so yeu cau tang dan, de ghep REQUEST voi RESPONSE */
-static int      g_quiet    = 0;
+static int      g_fd       = -1;    /* socket tới Go */
+static uint32_t g_conn_id  = 1;     /* một client duy nhất nên chọn conn_id cố định */
+static uint64_t g_next_req = 1;     /* số yêu cầu tăng dần, để ghép REQUEST với RESPONSE */
+static int      g_quiet    = 0;     /* 1 = chế độ -q */
 
 /*
  * now_ms
- * Y nghia : Lay thoi gian hien tai theo mili-giay (dong ho don dieu, khong bi lui khi chinh gio).
+ * Ý nghĩa : Lấy thời gian hiện tại theo mili-giây (đồng hồ đơn điệu, không bị lùi khi chỉnh giờ).
  */
 static long now_ms(void) {
     struct timespec ts;
@@ -48,14 +49,14 @@ static long now_ms(void) {
 
 /*
  * json_escape
- * Y nghia : Chuyen chuoi thanh dang an toan de nhung vao JSON (them \ truoc dau " va \, ma hoa ky tu dieu khien).
- *           Neu khong lam buoc nay, mat khau co dau " se lam hong JSON.
- * Dau vao : in - chuoi goc; cap - kich thuoc bo dem out
- * Dau ra  : out - chuoi da escape, luon ket thuc bang '\0'
+ * Ý nghĩa : Chuyển chuỗi thành dạng an toàn để nhúng vào JSON (thêm \ trước dấu " và \, mã hóa ký tự điều khiển).
+ *           Nếu không làm bước này, mật khẩu có dấu " sẽ làm hỏng JSON.
+ * Đầu vào : in - chuỗi gốc; cap - kích thước bộ đệm out
+ * Đầu ra  : [OUT] out - chuỗi đã escape, luôn kết thúc bằng '\0'
  */
 static void json_escape(const char *in, char *out, size_t cap) {
     size_t o = 0;
-    for (; *in && o + 7 < cap; in++) {
+    for (; *in && o + 7 < cap; in++) {   /* chừa 7 byte: đủ cho "\u00XX" + '\0' */
         unsigned char c = (unsigned char)*in;
         if (c == '"' || c == '\\') {
             out[o++] = '\\';
@@ -71,9 +72,9 @@ static void json_escape(const char *in, char *out, size_t cap) {
 
 /*
  * send_request
- * Y nghia : Gui mot REQUEST len Go, tra ve req_id de doi phan hoi tuong ung.
- * Dau vao : type - loai thong diep; json - payload (NULL = rong)
- * Dau ra  : req_id (>= 1), hoac 0 neu gui loi.
+ * Ý nghĩa : Gửi một REQUEST lên Go, trả về req_id để đợi phản hồi tương ứng.
+ * Đầu vào : type - loại thông điệp; json - payload (NULL = rỗng)
+ * Đầu ra  : req_id (>= 1), hoặc 0 nếu gửi lỗi.
  */
 static uint64_t send_request(uint16_t type, const char *json) {
     bridge_header h;
@@ -90,7 +91,8 @@ static uint64_t send_request(uint16_t type, const char *json) {
 
 /*
  * print_frame
- * Y nghia : In mot khung nhan duoc theo dinh dang de doc (dong dau la tom tat, dong sau la payload).
+ * Ý nghĩa : In một khung nhận được theo định dạng dễ đọc (dòng đầu là tóm tắt, dòng sau là payload).
+ * Đầu vào : f - khung; elapsed_ms - độ trễ để in kèm (-1 = không in)
  */
 static void print_frame(const bridge_frame *f, long elapsed_ms) {
     const bridge_header *h = &f->hdr;
@@ -106,10 +108,10 @@ static void print_frame(const bridge_frame *f, long elapsed_ms) {
 
 /*
  * await_response
- * Y nghia : Doc khung cho den khi gap RESPONSE co req_id dung nhu da gui.
- *           Cac tin PUSH den giua chung duoc in ra luon (khong lam mat tin day).
- * Dau vao : req_id - so yeu cau dang doi; started - thoi diem bat dau (ms) de do do tre
- * Dau ra  : status cua RESPONSE (>= 0); -1 neu mat ket noi hoac loi.
+ * Ý nghĩa : Đọc khung cho đến khi gặp RESPONSE có req_id đúng như đã gửi.
+ *           Các tin PUSH đến giữa chừng được in ra luôn (không làm mất tin đẩy).
+ * Đầu vào : req_id - số yêu cầu đang đợi; started - thời điểm bắt đầu (ms) để đo độ trễ
+ * Đầu ra  : status của RESPONSE (>= 0); -1 nếu mất kết nối hoặc lỗi.
  */
 static int await_response(uint64_t req_id, long started) {
     for (;;) {
@@ -127,15 +129,15 @@ static int await_response(uint64_t req_id, long started) {
             bridge_frame_free(&f);
             return status;
         }
-        print_frame(&f, -1);          /* PUSH hoac khung khong ghep duoc */
+        print_frame(&f, -1);          /* PUSH hoặc khung không ghép được */
         bridge_frame_free(&f);
     }
 }
 
 /*
  * do_request
- * Y nghia : Gui REQUEST roi doi RESPONSE. Ham dung chung cho moi lenh nghiep vu.
- * Dau ra  : status cua phan hoi, hoac -1 neu loi ket noi.
+ * Ý nghĩa : Gửi REQUEST rồi đợi RESPONSE. Hàm dùng chung cho mọi lệnh nghiệp vụ.
+ * Đầu ra  : status của phản hồi, hoặc -1 nếu lỗi kết nối.
  */
 static int do_request(uint16_t type, const char *json) {
     long started = now_ms();
@@ -146,10 +148,10 @@ static int do_request(uint16_t type, const char *json) {
 
 /*
  * do_slow_request
- * Y nghia : Gui REQUEST nhung chia nho thanh TUNG BYTE, cach nhau vai mili-giay.
- *           Dung de chung minh ben nhan ghep dung khung du TCP chia nho du lieu (bai hoc "framing").
- * Dau vao : type, json
- * Dau ra  : status cua phan hoi, hoac -1 neu loi.
+ * Ý nghĩa : Gửi REQUEST nhưng chia nhỏ thành TỪNG BYTE, cách nhau vài mili-giây.
+ *           Dùng để chứng minh bên nhận ghép đúng khung dù TCP chia nhỏ dữ liệu (bài học "framing").
+ * Đầu vào : type, json
+ * Đầu ra  : status của phản hồi, hoặc -1 nếu lỗi.
  */
 static int do_slow_request(uint16_t type, const char *json) {
     bridge_header h;
@@ -166,7 +168,7 @@ static int do_slow_request(uint16_t type, const char *json) {
     long started = now_ms();
     for (size_t i = 0; i < sizeof(hdr); i++) {
         if (send(g_fd, hdr + i, 1, 0) != 1) return -1;
-        usleep(3000);
+        usleep(3000);   /* 3 ms giữa hai byte: bên nhận chắc chắn nhận thành nhiều lần recv() */
     }
     for (size_t i = 0; i < h.length; i++) {
         if (send(g_fd, json + i, 1, 0) != 1) return -1;
@@ -177,7 +179,8 @@ static int do_slow_request(uint16_t type, const char *json) {
 
 /*
  * wait_pushes
- * Y nghia : Lang nghe tin PUSH tu server trong "seconds" giay (vd thong bao tre chuyen bay).
+ * Ý nghĩa : Lắng nghe tin PUSH từ server trong "seconds" giây (vd thông báo trễ chuyến bay).
+ *           Dùng poll() có thời hạn để không bị kẹt mãi trong recv() nếu không có tin nào.
  */
 static void wait_pushes(int seconds) {
     long deadline = now_ms() + (long)seconds * 1000;
@@ -201,9 +204,10 @@ static void wait_pushes(int seconds) {
 
 /*
  * tokenize
- * Y nghia : Tach dong lenh thanh cac tu theo khoang trang; cum trong dau " " duoc coi la mot tu
- *           (de nhap ten thanh pho co dau cach, vd "Ho Chi Minh"). Sua truc tiep tren line.
- * Dau ra  : so tu tach duoc (toi da max)
+ * Ý nghĩa : Tách dòng lệnh thành các từ theo khoảng trắng; cụm trong dấu " " được coi là một từ
+ *           (để nhập tên thành phố có dấu cách, vd "Ho Chi Minh"). Sửa trực tiếp trên line
+ *           (thay dấu cách bằng '\0'), argv[] trỏ vào bên trong line.
+ * Đầu ra  : [OUT] argv - các từ; trả về số từ tách được (tối đa max)
  */
 static int tokenize(char *line, char *argv[], int max) {
     int n = 0;
@@ -223,6 +227,7 @@ static int tokenize(char *line, char *argv[], int max) {
     return n;
 }
 
+/* In danh sách lệnh. */
 static void print_help(void) {
     printf(
         "Lenh:\n"
@@ -244,19 +249,19 @@ static void print_help(void) {
 
 /*
  * run_command
- * Y nghia : Thuc thi mot dong lenh nguoi dung nhap.
- * Dau ra  : 0 de tiep tuc, 1 de thoat chuong trinh.
+ * Ý nghĩa : Thực thi một dòng lệnh người dùng nhập: dựng JSON tương ứng rồi gửi REQUEST.
+ * Đầu ra  : 0 để tiếp tục, 1 để thoát chương trình.
  */
 static int run_command(char *line) {
     char json[JSON_SIZE];
     char a[LINE_SIZE / 4], b[LINE_SIZE / 4], c[LINE_SIZE / 4], d[LINE_SIZE / 4];
 
-    /* "raw" va "slow" lay nguyen phan con lai cua dong lam JSON nen xu ly truoc khi tach tu */
+    /* "raw" và "slow" lấy nguyên phần còn lại của dòng làm JSON nên xử lý trước khi tách từ */
     if (strncmp(line, "raw ", 4) == 0 || strncmp(line, "slow ", 5) == 0) {
         int slow = line[0] == 's';
         char *rest = line + (slow ? 5 : 4);
         char *end;
-        unsigned long type = strtoul(rest, &end, 0);
+        unsigned long type = strtoul(rest, &end, 0);   /* cơ số 0: nhận cả "0x0201" lẫn "513" */
         while (*end && isspace((unsigned char)*end)) end++;
         if (end == rest || *end == '\0') {
             printf("dung: %s HEXTYPE JSON\n", slow ? "slow" : "raw");
@@ -313,6 +318,7 @@ static int run_command(char *line) {
         snprintf(json, sizeof(json), "{\"page\":%ld,\"limit\":%ld}", page, limit);
         do_request(MSG_FLIGHT_LIST, json);
     } else if (strcmp(cmd, "ping") == 0) {
+        /* PING không cần conn_id; Go trả PONG giữ nguyên payload "hi". */
         bridge_header h;
         memset(&h, 0, sizeof(h));
         h.kind   = BRIDGE_PING;
@@ -328,7 +334,7 @@ static int run_command(char *line) {
         wait_pushes((int)strtol(argv[1], NULL, 10));
     } else if (strcmp(cmd, "badframe") == 0) {
         char junk[BRIDGE_HEADER_SIZE];
-        memset(junk, 'X', sizeof(junk));   /* khong co magic 0x4C54 nen server tu choi */
+        memset(junk, 'X', sizeof(junk));   /* không có magic 0x4C54 nên server từ chối và đóng kết nối */
         send(g_fd, junk, sizeof(junk), 0);
         printf(">> da gui %d byte rac; server se dong ket noi\n", BRIDGE_HEADER_SIZE);
     } else {
@@ -337,6 +343,10 @@ static int run_command(char *line) {
     return 0;
 }
 
+/*
+ * Điểm vào: đọc tham số, kết nối Go, rồi vòng lặp đọc lệnh từ stdin.
+ * Tham số: [-q] [ip] [port] (thứ tự ip trước port; -q đặt ở đâu cũng được).
+ */
 int main(int argc, char *argv[]) {
     const char *ip = DEFAULT_ADDR;
     int port       = DEFAULT_PORT;
@@ -348,12 +358,12 @@ int main(int argc, char *argv[]) {
         else                      { port = atoi(argv[i]); positional++; }
     }
 
-    /* Buoc 1-3: ket noi toi server Go */
+    /* Bước 1-3: kết nối tới server Go (socket + địa chỉ + connect, trong bridge_connect) */
     g_fd = bridge_connect(ip, port);
     if (g_fd == -1) return 1;
     if (!g_quiet) printf("Da ket noi toi %s:%d (conn_id=%u). Go \"help\" de xem lenh.\n", ip, port, g_conn_id);
 
-    /* Bao cho Go biet co mot client moi */
+    /* Báo cho Go biết có một client mới (Go tạo phiên cho conn_id này) */
     bridge_header open_h;
     memset(&open_h, 0, sizeof(open_h));
     open_h.kind    = BRIDGE_CONN_OPEN;
@@ -361,19 +371,19 @@ int main(int argc, char *argv[]) {
     const char *open_json = "{\"remote\":\"127.0.0.1:0\",\"transport\":\"cli\"}";
     if (bridge_send_frame(g_fd, &open_h, open_json, strlen(open_json)) < 0) return 1;
 
-    /* Buoc 4: vong lap nhap lenh */
+    /* Bước 4: vòng lặp nhập lệnh */
     char line[LINE_SIZE];
     for (;;) {
         if (!g_quiet) {
             printf("> ");
             fflush(stdout);
         }
-        if (fgets(line, sizeof(line), stdin) == NULL) break;       /* EOF (Ctrl+D hoac het kich ban) */
-        line[strcspn(line, "\r\n")] = '\0';
+        if (fgets(line, sizeof(line), stdin) == NULL) break;       /* EOF (Ctrl+D hoặc hết kịch bản) */
+        line[strcspn(line, "\r\n")] = '\0';                        /* bỏ ký tự xuống dòng ở cuối */
         if (run_command(line)) break;
     }
 
-    /* Buoc 5: bao dong ket noi roi dong socket */
+    /* Bước 5: báo đóng kết nối rồi đóng socket */
     bridge_header close_h;
     memset(&close_h, 0, sizeof(close_h));
     close_h.kind    = BRIDGE_CONN_CLOSE;

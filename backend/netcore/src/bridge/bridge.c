@@ -1,29 +1,36 @@
 /*
- * bridge.c - Doc/ghi khung tren duong noi bo netcore <-> Go
+ * bridge.c - Đọc/ghi khung trên đường nội bộ netcore (C) <-> Go.
  *
- * Chuc nang: dong goi va giai ma header, gui/nhan DUNG MOT khung tren socket TCP.
+ * Chức năng: đóng gói và giải mã header 24 byte, gửi/nhận ĐÚNG MỘT khung trên socket TCP.
+ * Dùng bởi: bridge_gateway.c (mỗi client một kết nối sang Go), tools/bridge_cli.c,
+ * tests/test_bridge.c.
  *
- * Diem mau chot cua file nay (TCP la dong byte):
- *   - send() co the chi gui DUOC MOT PHAN du lieu  -> phai lap cho den khi gui het.
- *   - recv() co the tra ve it hon so byte can doc  -> phai lap cho den khi du.
- * Hai ham send_all / recv_all ben duoi xu ly viec do.
+ * Điểm mấu chốt của file này (TCP là dòng byte):
+ *   - send() có thể chỉ gửi ĐƯỢC MỘT PHẦN dữ liệu  -> phải lặp cho đến khi gửi hết.
+ *   - recv() có thể trả về ít hơn số byte cần đọc  -> phải lặp cho đến khi đủ.
+ * Hai hàm send_all / recv_all bên dưới xử lý việc đó.
+ *
+ * Khác với echo_transport.c (phía client): ở đây recv() chặn, không có timeout,
+ * vì gateway dùng select() để chỉ gọi recv khi chắc chắn đã có dữ liệu.
  */
 
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <errno.h>
-#include <unistd.h>      /* close() */
-#include <poll.h>        /* poll() */
-#include <sys/types.h>
-#include <sys/socket.h>  /* socket, connect, send, recv */
-#include <netinet/in.h>  /* struct sockaddr_in, htons */
-#include <netinet/tcp.h> /* TCP_NODELAY */
-#include <arpa/inet.h>   /* inet_pton */
+#include <stdio.h>       /* fprintf(), perror() in lỗi. */
+#include <stdlib.h>      /* malloc(), free() cho payload. */
+#include <string.h>      /* memset() xóa struct sockaddr_in. */
+#include <errno.h>       /* errno, EINTR để thử lại khi bị tín hiệu ngắt. */
+#include <unistd.h>      /* close() đóng socket. */
+#include <poll.h>        /* poll() trong bridge_wait_readable(). */
+#include <sys/types.h>   /* ssize_t. */
+#include <sys/socket.h>  /* socket(), connect(), send(), recv(), setsockopt(), MSG_NOSIGNAL. */
+#include <netinet/in.h>  /* struct sockaddr_in, htons(), IPPROTO_TCP. */
+#include <netinet/tcp.h> /* TCP_NODELAY tắt thuật toán Nagle. */
+#include <arpa/inet.h>   /* inet_pton() đổi "127.0.0.1" sang dạng nhị phân. */
 
-#include "bridge.h"
+#include "bridge.h"      /* bridge_header, bridge_frame, BRIDGE_* và khai báo hàm công khai. */
 
-/* ---------- Dong goi so nguyen vao byte theo thu tu byte mang (big-endian) ---------- */
+/* ---------- Đóng gói số nguyên vào byte theo thứ tự byte mạng (big-endian) ----------
+ * Ghi từng byte bằng phép dịch bit để kết quả giống nhau trên mọi máy
+ * (x86 là little-endian, nếu memcpy thẳng thì thứ tự byte sẽ bị ngược). */
 
 static void put_u16(uint8_t *p, uint16_t v) {
     p[0] = (uint8_t)(v >> 8);
@@ -57,10 +64,10 @@ static uint64_t get_u64(const uint8_t *p) {
 
 /*
  * bridge_encode_header
- * Y nghia : Chuyen header (so nguyen cua may) thanh 24 byte theo thu tu byte mang.
- *           Tu viet thay cho htonl/htons de ro tung byte nam o dau (xem bang trong bridge.h).
- * Dau vao : h   - header can dong goi
- * Dau ra  : out - mang 24 byte nhan ket qua
+ * Ý nghĩa : Chuyển header (số nguyên của máy) thành 24 byte theo thứ tự byte mạng.
+ *           Tự viết thay cho htonl/htons để rõ từng byte nằm ở đâu (xem bảng trong bridge.h).
+ * Đầu vào : h   - header cần đóng gói
+ * Đầu ra  : [OUT] out - mảng 24 byte nhận kết quả
  */
 void bridge_encode_header(const bridge_header *h, uint8_t out[BRIDGE_HEADER_SIZE]) {
     put_u16(out + 0, BRIDGE_MAGIC);
@@ -75,12 +82,13 @@ void bridge_encode_header(const bridge_header *h, uint8_t out[BRIDGE_HEADER_SIZE
 
 /*
  * bridge_decode_header
- * Y nghia : Giai ma 24 byte nhan duoc thanh header, dong thoi kiem tra hop le.
- * Dau vao : in - 24 byte vua doc tu socket
- * Dau ra  : h  - header da giai ma (chi dung khi tra ve BRIDGE_DECODE_OK)
- *           Tra ve BRIDGE_DECODE_OK, hoac BAD_MAGIC / BAD_VERSION / TOO_LARGE.
+ * Ý nghĩa : Giải mã 24 byte nhận được thành header, đồng thời kiểm tra hợp lệ.
+ * Đầu vào : in - 24 byte vừa đọc từ socket
+ * Đầu ra  : [OUT] h - header đã giải mã (chỉ dùng khi trả về BRIDGE_DECODE_OK)
+ *           Trả về BRIDGE_DECODE_OK, hoặc BAD_MAGIC / BAD_VERSION / TOO_LARGE.
  */
 int bridge_decode_header(const uint8_t in[BRIDGE_HEADER_SIZE], bridge_header *h) {
+    /* Kiểm tra magic/version trước: sai nghĩa là bên kia không nói cùng giao thức. */
     if (get_u16(in) != BRIDGE_MAGIC) return BRIDGE_DECODE_BAD_MAGIC;
     if (in[2] != BRIDGE_VERSION)     return BRIDGE_DECODE_BAD_VERSION;
 
@@ -90,39 +98,44 @@ int bridge_decode_header(const uint8_t in[BRIDGE_HEADER_SIZE], bridge_header *h)
     h->conn_id = get_u32(in + 8);
     h->req_id  = get_u64(in + 12);
     h->length  = get_u32(in + 20);
+    /* Chặn length quá lớn TRƯỚC khi malloc, tránh bị số rác làm cạn bộ nhớ. */
     if (h->length > BRIDGE_MAX_PAYLOAD) return BRIDGE_DECODE_TOO_LARGE;
     return BRIDGE_DECODE_OK;
 }
 
 /*
  * send_all
- * Y nghia : Gui het "len" byte. send() co the chi gui duoc mot phan nen phai lap.
- * Dau vao : fd, buf, len
- * Dau ra  : 0 neu da gui het; -1 neu loi (da in perror).
+ * Ý nghĩa : Gửi hết "len" byte. send() có thể chỉ gửi được một phần nên phải lặp.
+ * Đầu vào : fd  - socket đã kết nối
+ *           buf - dữ liệu cần gửi
+ *           len - số byte
+ * Đầu ra  : 0 nếu đã gửi hết; -1 nếu lỗi (đã in perror).
  */
 static int send_all(int fd, const void *buf, size_t len) {
     const uint8_t *p = (const uint8_t *)buf;
     while (len > 0) {
-        /* MSG_NOSIGNAL: neu ben kia da dong thi nhan loi EPIPE thay vi bi he dieu hanh kill bang SIGPIPE */
+        /* MSG_NOSIGNAL: nếu bên kia đã đóng thì nhận lỗi EPIPE thay vì bị hệ điều hành kill bằng SIGPIPE */
         ssize_t n = send(fd, p, len, MSG_NOSIGNAL);
         if (n < 0) {
-            if (errno == EINTR) continue;   /* bi tin hieu ngat giua chung, thu lai */
+            if (errno == EINTR) continue;   /* bị tín hiệu ngắt giữa chừng, thử lại */
             perror("send");
             return -1;
         }
-        p   += n;
-        len -= (size_t)n;
+        p   += n;           /* tiến con trỏ qua phần đã gửi */
+        len -= (size_t)n;   /* còn lại bao nhiêu byte */
     }
     return 0;
 }
 
 /*
  * recv_all
- * Y nghia : Doc DUNG "len" byte. recv() co the tra ve it hon nen phai lap cho den khi du.
- * Dau vao : fd, buf, len
- * Dau ra  : 1  neu da doc du len byte
- *           0  neu ben kia dong ket noi NGAY TRUOC byte dau tien (dong sach se, khong mat du lieu)
- *           -1 neu loi, hoac ben kia dong khi moi doc duoc mot phan (khung bi cat ngang)
+ * Ý nghĩa : Đọc ĐÚNG "len" byte. recv() có thể trả về ít hơn nên phải lặp cho đến khi đủ.
+ * Đầu vào : fd  - socket đã kết nối
+ *           len - số byte cần đọc
+ * Đầu ra  : [OUT] buf - vùng nhớ nhận dữ liệu
+ *           1  nếu đã đọc đủ len byte
+ *           0  nếu bên kia đóng kết nối NGAY TRƯỚC byte đầu tiên (đóng sạch sẽ, không mất dữ liệu)
+ *           -1 nếu lỗi, hoặc bên kia đóng khi mới đọc được một phần (khung bị cắt ngang)
  */
 static int recv_all(int fd, void *buf, size_t len) {
     uint8_t *p = (uint8_t *)buf;
@@ -134,7 +147,7 @@ static int recv_all(int fd, void *buf, size_t len) {
             perror("recv");
             return -1;
         }
-        if (n == 0) {                        /* ben kia da dong ket noi */
+        if (n == 0) {                        /* recv() = 0: bên kia đã đóng kết nối */
             if (got == 0) return 0;
             fprintf(stderr, "recv: ket noi dong khi dang doc do (%zu/%zu byte)\n", got, len);
             return -1;
@@ -146,20 +159,20 @@ static int recv_all(int fd, void *buf, size_t len) {
 
 /*
  * bridge_connect
- * Y nghia : Tao socket TCP va ket noi toi server Go (Buoc 1-3 cua client TCP).
- * Dau vao : ip   - dia chi IPv4 dang chuoi (vd "127.0.0.1")
- *           port - cong cua bridge (mac dinh 9100)
- * Dau ra  : file descriptor (>= 0) neu thanh cong; -1 neu that bai (da in loi).
+ * Ý nghĩa : Tạo socket TCP và kết nối tới server Go (Bước 1-3 của client TCP).
+ * Đầu vào : ip   - địa chỉ IPv4 dạng chuỗi (vd "127.0.0.1")
+ *           port - cổng của bridge (mặc định 9100)
+ * Đầu ra  : file descriptor (>= 0) nếu thành công; -1 nếu thất bại (đã in lỗi).
  */
 int bridge_connect(const char *ip, int port) {
-    /* Buoc 1: tao socket TCP */
+    /* Bước 1: tạo socket TCP (AF_INET = IPv4, SOCK_STREAM = TCP) */
     int sock = socket(AF_INET, SOCK_STREAM, 0);
     if (sock == -1) {
         perror("socket");
         return -1;
     }
 
-    /* Buoc 2: khai bao dia chi server */
+    /* Bước 2: khai báo địa chỉ server; cổng phải đổi sang thứ tự byte mạng bằng htons() */
     struct sockaddr_in addr;
     memset(&addr, 0, sizeof(addr));
     addr.sin_family = AF_INET;
@@ -170,14 +183,14 @@ int bridge_connect(const char *ip, int port) {
         return -1;
     }
 
-    /* Buoc 3: ket noi */
+    /* Bước 3: kết nối (bắt tay 3 bước TCP diễn ra trong connect) */
     if (connect(sock, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
         perror("connect");
         close(sock);
         return -1;
     }
 
-    /* Khung nho, can gui ngay: tat thuat toan Nagle (gom nhieu goi nho truoc khi gui) de giam do tre */
+    /* Khung nhỏ, cần gửi ngay: tắt thuật toán Nagle (gom nhiều gói nhỏ trước khi gửi) để giảm độ trễ */
     int one = 1;
     setsockopt(sock, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
     return sock;
@@ -185,12 +198,12 @@ int bridge_connect(const char *ip, int port) {
 
 /*
  * bridge_send_frame
- * Y nghia : Gui mot khung (header + payload) len duong noi bo.
- * Dau vao : fd      - socket da ket noi
- *           h       - header (truong length se duoc ghi de bang "len")
- *           payload - du lieu JSON, co the NULL neu len = 0
- *           len     - so byte payload
- * Dau ra  : 0 neu thanh cong; -1 neu loi hoac payload qua lon.
+ * Ý nghĩa : Gửi một khung (header + payload) lên đường nội bộ.
+ * Đầu vào : fd      - socket đã kết nối
+ *           h       - header (trường length sẽ được ghi đè bằng "len")
+ *           payload - dữ liệu JSON, có thể NULL nếu len = 0
+ *           len     - số byte payload
+ * Đầu ra  : 0 nếu thành công; -1 nếu lỗi hoặc payload quá lớn.
  */
 int bridge_send_frame(int fd, const bridge_header *h, const char *payload, size_t len) {
     if (len > BRIDGE_MAX_PAYLOAD) {
@@ -198,12 +211,13 @@ int bridge_send_frame(int fd, const bridge_header *h, const char *payload, size_
         return -1;
     }
 
-    bridge_header copy = *h;
-    copy.length = (uint32_t)len;
+    bridge_header copy = *h;        /* chép ra để không sửa header của người gọi */
+    copy.length = (uint32_t)len;    /* length luôn khớp với số byte thật sự gửi */
 
     uint8_t hdr[BRIDGE_HEADER_SIZE];
     bridge_encode_header(&copy, hdr);
 
+    /* Gửi header trước rồi payload; bên nhận đọc theo đúng thứ tự này. */
     if (send_all(fd, hdr, sizeof(hdr)) < 0) return -1;
     if (len > 0 && send_all(fd, payload, len) < 0) return -1;
     return 0;
@@ -211,15 +225,16 @@ int bridge_send_frame(int fd, const bridge_header *h, const char *payload, size_
 
 /*
  * bridge_recv_frame
- * Y nghia : Doc dung mot khung: doc du 24 byte header, kiem tra, roi doc du "length" byte payload.
- * Dau vao : fd - socket da ket noi
- * Dau ra  : f  - khung nhan duoc (nho goi bridge_frame_free sau khi dung)
- *           Tra ve 0 neu thanh cong; 1 neu server dong ket noi sach se; -1 neu loi.
+ * Ý nghĩa : Đọc đúng một khung: đọc đủ 24 byte header, kiểm tra, rồi đọc đủ "length" byte payload.
+ * Đầu vào : fd - socket đã kết nối
+ * Đầu ra  : [OUT] f - khung nhận được (nhớ gọi bridge_frame_free sau khi dùng)
+ *           Trả về 0 nếu thành công; 1 nếu server đóng kết nối sạch sẽ; -1 nếu lỗi.
  */
 int bridge_recv_frame(int fd, bridge_frame *f) {
     uint8_t hdr[BRIDGE_HEADER_SIZE];
     f->payload = NULL;
 
+    /* 1. Header */
     int rc = recv_all(fd, hdr, sizeof(hdr));
     if (rc == 0) return 1;
     if (rc < 0)  return -1;
@@ -230,6 +245,7 @@ int bridge_recv_frame(int fd, bridge_frame *f) {
         return -1;
     }
 
+    /* 2. Payload: đã biết chính xác cần đọc bao nhiêu byte nhờ trường length. */
     if (f->hdr.length > 0) {
         f->payload = (char *)malloc((size_t)f->hdr.length + 1);   /* +1 cho '\0' */
         if (f->payload == NULL) {
@@ -241,14 +257,14 @@ int bridge_recv_frame(int fd, bridge_frame *f) {
             f->payload = NULL;
             return -1;
         }
-        f->payload[f->hdr.length] = '\0';
+        f->payload[f->hdr.length] = '\0';   /* để in/so sánh như chuỗi C */
     }
     return 0;
 }
 
 /*
  * bridge_frame_free
- * Y nghia : Giai phong payload cua khung (an toan khi payload = NULL).
+ * Ý nghĩa : Giải phóng payload của khung (an toàn khi payload = NULL, gọi hai lần cũng không sao).
  */
 void bridge_frame_free(bridge_frame *f) {
     free(f->payload);
@@ -257,10 +273,10 @@ void bridge_frame_free(bridge_frame *f) {
 
 /*
  * bridge_wait_readable
- * Y nghia : Cho toi da timeout_ms mili-giay cho den khi socket co du lieu de doc.
- *           Dung de khong bi "treo" mai o recv() khi chi muon doi tin PUSH trong mot khoang thoi gian.
- * Dau vao : fd, timeout_ms
- * Dau ra  : 1 neu co du lieu (hoac ben kia dong), 0 neu het thoi gian, -1 neu loi.
+ * Ý nghĩa : Chờ tối đa timeout_ms mili-giây cho đến khi socket có dữ liệu để đọc.
+ *           Dùng để không bị "treo" mãi ở recv() khi chỉ muốn đợi tin PUSH trong một khoảng thời gian.
+ * Đầu vào : fd, timeout_ms (-1 = chờ mãi)
+ * Đầu ra  : 1 nếu có dữ liệu (hoặc bên kia đóng), 0 nếu hết thời gian, -1 nếu lỗi.
  */
 int bridge_wait_readable(int fd, int timeout_ms) {
     struct pollfd pfd;
@@ -271,7 +287,7 @@ int bridge_wait_readable(int fd, int timeout_ms) {
     int rc;
     do {
         rc = poll(&pfd, 1, timeout_ms);
-    } while (rc < 0 && errno == EINTR);
+    } while (rc < 0 && errno == EINTR);   /* bị tín hiệu ngắt thì chờ lại */
 
     if (rc < 0) {
         perror("poll");
@@ -280,6 +296,7 @@ int bridge_wait_readable(int fd, int timeout_ms) {
     return rc > 0 ? 1 : 0;
 }
 
+/* Tên của kind để in log, vd BRIDGE_PUSH -> "PUSH". */
 const char *bridge_kind_name(uint8_t kind) {
     switch (kind) {
     case BRIDGE_REQUEST:    return "REQUEST";
@@ -294,6 +311,7 @@ const char *bridge_kind_name(uint8_t kind) {
     }
 }
 
+/* Tên của một số loại thông điệp để in log; loại không có trong danh sách -> "?". */
 const char *bridge_type_name(uint16_t type) {
     switch (type) {
     case MSG_SYS_HEALTH:    return "SYS_HEALTH";

@@ -1,38 +1,41 @@
 /*
- * log.h - Ghi log cho C gateway (nhieu luong cung ghi mot file)
+ * log.h - Ghi log cho C gateway (nhiều luồng cùng ghi một file).
  *
- * Moi luong client goi log_write(); tat ca dung chung MOT file log nen phai co
- * mutex bao ve (vung gang). Dong log duoc dinh dang vao bo dem cuc bo cua luong
- * TRUOC khi lay khoa, trong khoa chi ghi + fflush, de giu khoa ngan nhat.
+ * Mỗi luồng client gọi log_write(); tất cả dùng chung MỘT file log nên phải có
+ * mutex bảo vệ (vùng găng). Dòng log được định dạng vào bộ đệm cục bộ của luồng
+ * TRƯỚC khi lấy khóa, trong khóa chỉ ghi + fflush, để giữ khóa ngắn nhất.
  *
- * Dinh dang mot dong (thoi gian UTC giong log phia Go de so khop theo conn/req):
+ * Định dạng một dòng (thời gian UTC giống log phía Go để so khớp theo conn/req):
  *   2026-12-02T07:03:21.457Z INFO  conn=12 IN   type=0x0102 req=1 seq=3 58B
  *
- * Cau hinh qua bien moi truong (doc trong log_init_from_env):
- *   LOG_FILE      duong dan file log      (mac dinh logs/gateway.log; "-" = chi in ra stderr)
- *   LOG_LEVEL     DEBUG | INFO | WARN | ERROR (mac dinh INFO)
- *   LOG_MAX_BYTES kich thuoc toi da truoc khi xoay file sang .1 (mac dinh 5 MiB)
- *   LOG_CONSOLE   1 = in moi dong ra stderr; 0 = chi in WARN/ERROR (mac dinh 1)
+ * Cấu hình qua biến môi trường (đọc trong log_init_from_env):
+ *   LOG_FILE      đường dẫn file log      (mặc định logs/gateway.log; "-" = chỉ in ra stderr)
+ *   LOG_LEVEL     DEBUG | INFO | WARN | ERROR (mặc định INFO)
+ *   LOG_MAX_BYTES kích thước tối đa trước khi xoay file sang .1 (mặc định 5 MiB)
+ *   LOG_CONSOLE   1 = in mọi dòng ra stderr; 0 = chỉ in WARN/ERROR (mặc định 1)
  */
 #ifndef LOG_H
 #define LOG_H
 
-#include <stdint.h>
+#include <stdint.h>  /* uint32_t cho conn_id. */
 
+/* Mức độ nghiêm trọng, tăng dần. Chỉ ghi các dòng có mức >= LOG_LEVEL. */
 enum log_level { LOG_DEBUG = 0, LOG_INFO = 1, LOG_WARN = 2, LOG_ERROR = 3 };
 
-/* Khoi tao tu bien moi truong. Tra ve 0 neu mo duoc file, -1 neu chi ghi ra stderr. */
+/* Khởi tạo từ biến môi trường. Trả về 0 nếu mở được file, -1 nếu chỉ ghi ra stderr. */
 int  log_init_from_env(void);
 
-/* Khoi tao truc tiep. path = NULL hoac "-" : khong ghi file. */
+/* Khởi tạo trực tiếp. path = NULL hoặc "-" : không ghi file. */
 int  log_init(const char *path, int level, long max_bytes, int console);
 
+/* Đóng file log (gọi khi tắt chương trình). */
 void log_close(void);
 
-/* 1 neu muc nay se duoc ghi (de bo qua viec chuan bi du lieu ton kem). */
+/* 1 nếu mức này sẽ được ghi (để bỏ qua việc chuẩn bị dữ liệu tốn kém). */
 int  log_enabled(int level);
 
-/* conn_id = 0: su kien chung cua gateway (khoi dong, accept loi...). */
+/* Ghi một dòng kiểu printf. conn_id = 0: sự kiện chung của gateway (khởi động, accept lỗi...).
+ * __attribute__((format(printf, 3, 4))): để gcc kiểm tra fmt khớp với các tham số như printf. */
 void log_write(int level, uint32_t conn_id, const char *fmt, ...)
     __attribute__((format(printf, 3, 4)));
 
