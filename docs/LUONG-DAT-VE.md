@@ -1,6 +1,6 @@
 # Luồng chọn ghế, đặt vé và thanh toán mô phỏng
 
-> Phụ trách: Nguyễn Tuấn Anh. Cập nhật 01/12/2026.
+> Phụ trách: Nguyễn Tuấn Anh. Cập nhật 17/12/2026 (thêm khứ hồi).
 > Luồng chạy thật qua app GTK4 → C gateway `:9000` → Go `:9100` → PostgreSQL; không có dữ liệu giả ở client.
 
 ## 1. Người dùng thấy gì
@@ -19,6 +19,22 @@ Khung **Tóm tắt đặt chỗ** bên phải luôn hiện chuyến bay, giá th
 
 **Tải vé (PDF):** app chụp chính widget vé đang hiển thị (`GtkWidgetPaintable` → render node) và vẽ lên trang PDF bằng cairo, nên file giống hệt vé trên màn hình. Khách chọn nơi lưu (tên mặc định `Ve-<PNR>.pdf`), app mở file sau khi lưu. Code: `app/src/booking/ticket_export.c`.
 
+### Khứ hồi
+
+Ở trang chủ bấm **Khứ hồi** để hiện ô **Ngày về** (tự gợi ý ngày đi + 3 ngày). Sau khi tìm:
+
+1. Trang kết quả hiện dải *"Khứ hồi · Bước 1/2: chọn chuyến ĐI"*. Bấm giá của một chuyến để chọn chuyến đi.
+2. App tự tìm chiều ngược lại vào ngày về (`FLIGHT_SEARCH` lần hai, đảo điểm đi/đến). Dải đổi thành *"Bước 2/2: chọn chuyến VỀ"*, có mô tả chuyến đi đã chọn và nút **Đổi chuyến đi**. Chuyến cất cánh trước khi chuyến đi hạ cánh bị khóa.
+3. Chọn chuyến về để vào luồng 5 bước như trên, với các khác biệt sau:
+   - Bước 1 hiện hai thẻ hành trình, kèm điều kiện vé của từng chặng.
+   - Bước 3 có hai tab **Chiều đi / Chiều về** (kèm số ghế đã chọn, vd `2/3 ghế`). Mỗi hành khách có một ghế cho mỗi chặng. Bấm **Giữ ghế & thanh toán** khi chiều về còn thiếu ghế thì app tự chuyển sang tab chiều về.
+   - Một `BOOKING_CREATE` giữ ghế của cả hai chặng trong một transaction.
+   - Một mã đặt chỗ, một lần thanh toán.
+   - Bước 5 chia thẻ lên máy bay thành hai nhóm, chiều đi và chiều về.
+   - Tổng tiền = giá chiều đi + giá chiều về, tính theo loại khách ở từng chặng (giống `ticketPrice` của server).
+
+Không cần message mới: FLIGHT_SEARCH vẫn là tìm một chiều, server đã nhận `returnFlightId` / `returnSeatCode` trong `BOOKING_CREATE` từ trước.
+
 Quy tắc khách: người lớn ≥ 12 tuổi (bắt buộc CCCD/hộ chiếu), trẻ em 2–11 tuổi (75% giá), em bé < 2 tuổi (10% giá, ngồi cùng người lớn, không có ghế). Tuổi tính theo **ngày bay**. Khách vãng lai đặt được; nếu đăng nhập thì đơn gắn với tài khoản.
 
 ## 2. Mã nguồn
@@ -29,14 +45,15 @@ Quy tắc khách: người lớn ≥ 12 tuổi (bắt buộc CCCD/hộ chiếu),
 |---|---|
 | `booking_flow.h` | API công khai: `booking_page_new`, `booking_start`, `booking_on_seat_map_changed` |
 | `booking_steps.h` | Khai báo nội bộ giữa các bước, enum `BookingStep` |
-| `booking_draft.h/.c` | `BookingDraft g_booking`: dữ liệu đơn đang đặt, tạo payload `BOOKING_CREATE` |
+| `booking_draft.h/.c` | `BookingDraft g_booking`: dữ liệu đơn đang đặt (1–2 chặng `leg[]`, ghế `pax[i].seat[chặng]`), tạo payload `BOOKING_CREATE` |
 | `booking_flow.c` | Thanh 5 bước, `GtkStack`, khung tóm tắt, nạp `SEAT_MAP_GET`, nhả ghế |
 | `step_flight.c` | Bước 1 |
 | `step_passengers.c` | Bước 2 + kiểm tra dữ liệu ở client |
-| `step_seats.c` | Bước 3: sơ đồ ghế, chọn tự động, xử lý `SEAT_TAKEN` |
+| `step_seats.c` | Bước 3: sơ đồ ghế, tab chiều đi/về, chọn tự động, xử lý `SEAT_TAKEN` / `RETURN_SEAT_TAKEN` |
 | `step_payment.c` | Bước 4: đồng hồ giữ ghế, thanh toán mô phỏng |
 | `step_done.c` | Bước 5 |
 | `ticket_view.h/.c` | Vẽ thẻ lên máy bay (dùng chung với `pages/tickets_page.c`) |
+| `../pages/flights_page.c` | Kết quả tìm kiếm; khứ hồi chọn hai lượt (chuyến đi rồi chuyến về) rồi gọi `booking_start(đi, về)` |
 
 ### Server Go (`backend/internal/infra/bridge/handlers/`)
 
@@ -57,15 +74,18 @@ Mã nằm ở `backend/internal/infra/bridge/types.go` và `app/src/net/protocol
 | Mã | Tên | Đăng nhập | Request | Response thành công |
 |---:|---|---|---|---|
 | `0x0301` | `SEAT_MAP_GET` | không | `{flightId}` | `{flight:{…}, rows, columns, fares:[{class,price,checkedBaggageKg,changeFee,cancelFee}], seats:[{code,class,status}], holdMinutes}`; `status` = `available`/`held`/`booked` |
-| `0x0302` | `BOOKING_CREATE` | không | `{flightId, class, contact:{name,email,phone}, passengers:[{type,lastName,firstName,gender,dateOfBirth,idNumber,seatCode}]}` | `{bookingId, pnr, status:"pending", holdExpiresAt, holdMinutes, totalAmount, tickets:[…]}` |
+| `0x0302` | `BOOKING_CREATE` | không | `{flightId, returnFlightId?, class, contact:{name,email,phone}, passengers:[{type,lastName,firstName,gender,dateOfBirth,idNumber,seatCode,returnSeatCode?}]}` (hai trường `?` chỉ có khi khứ hồi) | `{bookingId, pnr, status:"pending", holdExpiresAt, holdMinutes, totalAmount, tickets:[…]}` |
 | `0x0303` | `BOOKING_RELEASE` | không | `{pnr, email}` | `{pnr, status}` |
-| `0x0401` | `PAYMENT_PAY` | không | `{pnr, email, method:"card", testCard}` hoặc `{pnr, email, method:"ewallet", wallet:"momo"\|"zalopay"\|"vnpay"}` | Tóm tắt đơn: `{pnr, status:"confirmed", totalAmount, contact, flight, tickets:[{ticketCode,passengerName,type,seatCode,class,price,status}], payment:{method,provider,reference,paidAt}}` |
+| `0x0401` | `PAYMENT_PAY` | không | `{pnr, email, method:"card", testCard}` hoặc `{pnr, email, method:"ewallet", wallet:"momo"\|"zalopay"\|"vnpay"}` | Tóm tắt đơn: `{pnr, status:"confirmed", totalAmount, contact, flight, returnFlight?, tickets:[{ticketCode,passengerName,type,seatCode,class,price,status,flightId}], payment:{method,provider,reference,paidAt}}` |
 | `0x0502` | `BOOKING_HISTORY` | có | `{}` | `{data:[tóm tắt đơn]}` |
 | `0x0601` | `SEAT_MAP_CHANGED` (push) | — | — | `{event, flightId}` gửi tới mọi client |
 
 | Mã lỗi | Status | Ý nghĩa |
 |---|---:|---|
 | `SEAT_TAKEN:12A,12B` | 409 | Ghế vừa bị khách khác giữ/đặt |
+| `RETURN_SEAT_TAKEN:20C` | 409 | Như trên nhưng ở chặng về (tách mã vì cùng mã ghế có ở cả hai chuyến) |
+| `RETURN_SEAT_REQUIRED:n`, `RETURN_SEAT_DUPLICATE:x` | 400 | Thiếu/trùng ghế chiều về |
+| `RETURN_FLIGHT_NOT_FOUND` / `INVALID_RETURN_FLIGHT` | 404 / 409 | Không có chuyến về (hoặc không bán hạng đã chọn) / chuyến về không bay ngược hành trình hoặc cất cánh trước khi chuyến đi hạ cánh |
 | `SEAT_REQUIRED:n`, `SEAT_DUPLICATE:x`, `SEAT_NOT_FOUND:x`, `SEAT_CLASS_MISMATCH:x` | 400 | Ghế thiếu/trùng/không tồn tại/khác hạng |
 | `INVALID_PASSENGER:n:field`, `INVALID_PASSENGERS`, `INVALID_CONTACT`, `INVALID_CLASS` | 400 | Dữ liệu hành khách/liên hệ sai |
 | `FLIGHT_NOT_FOUND` / `FLIGHT_CLOSED` | 404 / 409 | Không có chuyến / đã khởi hành hoặc bị hủy |
@@ -111,7 +131,7 @@ Kịch bản demo tranh ghế: mở hai app, cùng chọn một chuyến và cù
 
 - [x] Tải vé điện tử về máy dạng PDF, ở bước Hoàn tất và trang Vé của tôi (01/12/2026).
 - [x] Ghim hàng nút "Tiếp tục" ở đáy mỗi bước đặt vé, nút bị khóa vẫn nhìn thấy (01/12/2026).
-- [ ] Đặt vé khứ hồi; chọn ghế cho từng chặng.
+- [x] Đặt vé khứ hồi; chọn ghế cho từng chặng (17/12/2026).
 - [ ] Tra cứu đơn bằng PNR + email khi chưa đăng nhập (server đã kiểm tra theo cặp này, còn thiếu message `BOOKING_LOOKUP` và màn hình). Tab "Quản lý đặt vé" ở trang chủ đang tắt chờ phần này.
 - [ ] Làm thủ tục trực tuyến (check-in). Tab "Làm thủ tục" ở trang chủ đang tắt chờ phần này.
 - [ ] Hủy/đổi vé đã thanh toán, gửi email vé điện tử (phần của Hiếu dùng dữ liệu `Tickets.ticket_code`, `Bookings.pnr`).

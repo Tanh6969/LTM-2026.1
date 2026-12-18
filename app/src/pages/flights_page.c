@@ -5,10 +5,17 @@
  * Mỗi dòng kết quả (GtkListBoxRow) lưu dữ liệu để lọc/sắp xếp bằng g_object_set_data:
  *   "flight-id" (chuỗi), "airline" (chuỗi), "price-k" (giá / 1000), "duration" (phút),
  *   "dep-minute" (giờ đi tính bằng phút trong ngày).
+ *
+ * Khứ hồi chọn trong HAI lượt trên cùng trang này (không cần message mới):
+ *   lượt 1: FLIGHT_SEARCH  from -> to,  ngày đi   -> người dùng chọn chuyến đi (lưu lại)
+ *   lượt 2: FLIGHT_SEARCH  to -> from,  ngày về   -> người dùng chọn chuyến về
+ *           -> booking_start(chuyến đi, chuyến về)
+ * Ở lượt 2, chuyến cất cánh trước khi chuyến đi hạ cánh bị khóa (server cũng từ chối).
  */
 #include "pages/flights_page.h"
 
 #include <stdlib.h>
+#include <string.h>
 
 #include "booking/booking_flow.h"
 #include "net/protocol.h"
@@ -32,6 +39,18 @@ static struct {
     GtkWidget *airlines;     /**< hộp các checkbox hãng */
     GtkWidget *compare_button, *compare_box;
     guint compare_selected;
+    GtkWidget *bar_date_caption;  /**< "Chuyến đi" / "Chuyến về" trên thanh hành trình */
+    GtkWidget *leg_banner, *leg_text, *leg_change;  /**< dải hướng dẫn khứ hồi + nút đổi chuyến đi */
+
+    /** Hành trình của lần tìm gần nhất (giữ lại để tìm lượt 2 cho khứ hồi). */
+    struct {
+        char from[8], to[8], date[11], return_date[11];  /**< return_date rỗng = một chiều */
+        char from_name[128], to_name[128];               /**< chữ trong ô Từ/Đến, vd "Ha Noi (HAN)" */
+        int leg;                                         /**< 0 = đang chọn chuyến đi, 1 = chuyến về */
+        char out_id[24];                                 /**< chuyến đi đã chọn */
+        char out_arrival[40];                            /**< giờ hạ cánh của chuyến đi (ISO-8601) */
+        char out_text[200];                              /**< mô tả ngắn chuyến đi để hiện ở lượt 2 */
+    } trip;
 } fp;
 
 enum { SORT_PRICE, SORT_DURATION, SORT_EARLY, SORT_LATE };
@@ -181,9 +200,29 @@ static void on_compare_clicked(GtkButton *button, gpointer data) {
 /* Danh sách kết quả                                                          */
 /* ========================================================================= */
 
+static void search_leg(App *app);
+
 static void on_choose_flight(GtkButton *button, gpointer data) {
     App *app = data;
-    booking_start(app, g_object_get_data(G_OBJECT(button), "flight-id"));
+    const char *id = g_object_get_data(G_OBJECT(button), "flight-id");
+    if (!*fp.trip.return_date) {                 /* một chiều */
+        booking_start(app, id, NULL);
+    } else if (fp.trip.leg == 0) {               /* khứ hồi, lượt 1: nhớ chuyến đi rồi tìm chiều về */
+        g_strlcpy(fp.trip.out_id, id, sizeof fp.trip.out_id);
+        g_strlcpy(fp.trip.out_arrival, g_object_get_data(G_OBJECT(button), "arrival"), sizeof fp.trip.out_arrival);
+        g_strlcpy(fp.trip.out_text, g_object_get_data(G_OBJECT(button), "summary"), sizeof fp.trip.out_text);
+        fp.trip.leg = 1;
+        search_leg(app);
+    } else {                                     /* khứ hồi, lượt 2: đủ hai chuyến, vào luồng đặt vé */
+        booking_start(app, fp.trip.out_id, id);
+    }
+}
+
+/* Nút "Đổi chuyến đi" ở lượt 2: quay về danh sách chuyến đi. */
+static void on_change_outbound(GtkButton *button, gpointer app) {
+    (void)button;
+    fp.trip.leg = 0;
+    search_leg(app);
 }
 
 static void clear_results(void) {
@@ -292,6 +331,31 @@ static void add_flight_row(App *app, JsonObject *f, const char *badges) {
     gtk_widget_set_tooltip_text(choose, "Tổng giá cho tất cả hành khách. Bấm để đặt vé.");
     g_object_set_data_full(G_OBJECT(choose), "flight-id", g_strdup(id), g_free);
     g_signal_connect(choose, "clicked", G_CALLBACK(on_choose_flight), app);
+
+    if (*fp.trip.return_date && fp.trip.leg == 0) {
+        /* Khứ hồi lượt 1: lưu sẵn giờ hạ cánh + mô tả để dùng ở lượt 2. */
+        char *d = fmt_time(json_str(f, "departureTime"), "%H:%M %d/%m");
+        char *a = fmt_time(json_str(f, "arrivalTime"), "%H:%M");
+        char *summary = g_strdup_printf("%s · %s → %s · %s – %s · %s", json_str(f, "flightNumber"),
+                                        json_str(f, "departureCity"), json_str(f, "arrivalCity"), d, a, money);
+        g_object_set_data_full(G_OBJECT(choose), "arrival", g_strdup(json_str(f, "arrivalTime")), g_free);
+        g_object_set_data_full(G_OBJECT(choose), "summary", summary, g_free);
+        g_free(d);
+        g_free(a);
+        gtk_widget_set_tooltip_text(choose, "Tổng giá chiều đi cho tất cả hành khách. Bấm để chọn chuyến đi, sau đó chọn chuyến về.");
+    } else if (*fp.trip.return_date) {
+        /* Khứ hồi lượt 2: chuyến về phải cất cánh SAU khi chuyến đi hạ cánh. */
+        GDateTime *out_arr = g_date_time_new_from_iso8601(fp.trip.out_arrival, NULL);
+        GDateTime *dep_time = g_date_time_new_from_iso8601(json_str(f, "departureTime"), NULL);
+        if (out_arr && dep_time && g_date_time_compare(dep_time, out_arr) <= 0) {
+            gtk_widget_set_sensitive(choose, FALSE);
+            gtk_widget_set_tooltip_text(choose, "Chuyến này cất cánh trước khi chuyến đi của bạn hạ cánh.");
+        } else {
+            gtk_widget_set_tooltip_text(choose, "Tổng giá chiều về cho tất cả hành khách. Bấm để chọn chuyến về và đặt vé.");
+        }
+        if (out_arr) g_date_time_unref(out_arr);
+        if (dep_time) g_date_time_unref(dep_time);
+    }
     gtk_overlay_set_child(GTK_OVERLAY(price_overlay), choose);
     if (seats_left > 0) {
         char *seats = g_strdup_printf("Còn %d ghế", seats_left);
@@ -350,6 +414,13 @@ static void on_search_reply(App *app, const NetReply *reply) {
     JsonArray *items = json_arr(obj, "data");
     guint count = items ? json_array_get_length(items) : 0;
 
+    /* Khứ hồi: bỏ qua phản hồi của lượt cũ (vd danh sách chiều đi về muộn khi đã sang lượt chiều về). */
+    const char *expect_from = fp.trip.leg == 1 ? fp.trip.to : fp.trip.from;
+    if (count > 0 && g_strcmp0(json_str(json_array_get_object_element(items, 0), "departureCity"), expect_from) != 0) {
+        if (parser) g_object_unref(parser);
+        return;
+    }
+
     /* Tìm chuyến rẻ nhất / nhanh nhất / cân bằng nhất để gắn nhãn. */
     gint64 cheapest = G_MAXINT64;
     gint64 fastest = G_MAXINT64;
@@ -383,27 +454,55 @@ static void on_search_reply(App *app, const NetReply *reply) {
     if (parser) g_object_unref(parser);
 }
 
-void flights_page_search(App *app, const char *from, const char *to, const char *date, const char *return_date) {
-    const char *flight_class = home_page_selected_class(app);
-    app->last_search.adults = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(app->adults));
-    app->last_search.children = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(app->children));
-    app->last_search.infants = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(app->infants));
-    g_strlcpy(app->last_search.flight_class, flight_class ? flight_class : "economy",
-              sizeof app->last_search.flight_class);
+/* "2026-12-24" -> "Thứ Năm, 24/12/2026" (theo fmt_date_long). Cần g_free. */
+static char *long_day(const char *date) {
+    char *iso = g_strdup_printf("%sT12:00:00+07:00", date);
+    char *day = fmt_date_long(iso);
+    g_free(iso);
+    return day;
+}
+
+/* Dải hướng dẫn khứ hồi phía trên danh sách: đang ở lượt nào, chuyến đi đã chọn. */
+static void update_leg_banner(void) {
+    gboolean round_trip = *fp.trip.return_date != '\0';
+    gtk_widget_set_visible(fp.leg_banner, round_trip);
+    if (!round_trip) return;
+    char *text;
+    if (fp.trip.leg == 0) {
+        char *day = long_day(fp.trip.date);
+        text = g_strdup_printf("Khứ hồi · Bước 1/2: chọn chuyến ĐI %s → %s, %s.", fp.trip.from, fp.trip.to, day);
+        g_free(day);
+    } else {
+        char *day = long_day(fp.trip.return_date);
+        text = g_strdup_printf("Khứ hồi · Bước 2/2: chọn chuyến VỀ %s → %s, %s.\nChuyến đi đã chọn: %s",
+                               fp.trip.to, fp.trip.from, day, fp.trip.out_text);
+        g_free(day);
+    }
+    gtk_label_set_text(GTK_LABEL(fp.leg_text), text);
+    gtk_widget_set_visible(fp.leg_change, fp.trip.leg == 1);
+    g_free(text);
+}
+
+/* Gửi FLIGHT_SEARCH cho lượt hiện tại (fp.trip.leg) và cập nhật thanh hành trình. */
+static void search_leg(App *app) {
+    gboolean back = fp.trip.leg == 1;
+    const char *from = back ? fp.trip.to : fp.trip.from;
+    const char *to = back ? fp.trip.from : fp.trip.to;
+    const char *date = back ? fp.trip.return_date : fp.trip.date;
 
     /* Thanh thông tin hành trình: HAN ⋯⋯➜ SGN | thành phố | ngày | hành khách | hạng. */
     char *route = g_strdup_printf("%s   ⋯⋯⋯⋯⋯➜   %s", from, to);
     gtk_label_set_text(GTK_LABEL(fp.bar_route), route);
     g_free(route);
-    char *cities = g_strdup_printf("%s\n%s", gtk_editable_get_text(GTK_EDITABLE(app->from)),
-                                   gtk_editable_get_text(GTK_EDITABLE(app->to)));
+    char *cities = g_strdup_printf("%s\n%s", back ? fp.trip.to_name : fp.trip.from_name,
+                                   back ? fp.trip.from_name : fp.trip.to_name);
     gtk_label_set_text(GTK_LABEL(fp.bar_cities), cities);
     g_free(cities);
-    char *iso = g_strdup_printf("%sT12:00:00+07:00", date);
-    char *day = fmt_date_long(iso);
+    gtk_label_set_text(GTK_LABEL(fp.bar_date_caption), back ? "Chuyến về" : "Chuyến đi");
+    char *day = long_day(date);
     gtk_label_set_text(GTK_LABEL(fp.bar_date), day);
     g_free(day);
-    g_free(iso);
+    update_leg_banner();
     GString *pax = g_string_new(NULL);
     g_string_append_printf(pax, "%d người lớn", app->last_search.adults);
     if (app->last_search.children) g_string_append_printf(pax, ", %d trẻ em", app->last_search.children);
@@ -417,18 +516,38 @@ void flights_page_search(App *app, const char *from, const char *to, const char 
     gtk_label_set_text(GTK_LABEL(fp.placeholder), "Đang tìm chuyến bay...");
     gtk_label_set_text(GTK_LABEL(fp.count), "");
     app_show_page(app, PAGE_FLIGHTS);
-    app_set_status(app, "Đang tìm chuyến bay...");
+    app_set_status(app, back ? "Đang tìm chuyến về..." : "Đang tìm chuyến bay...");
 
     JsonBuilder *b = json_begin();
     json_add_str(b, "departureCity", from);
     json_add_str(b, "arrivalCity", to);
     json_add_str(b, "flightDate", date);
-    if (return_date && *return_date) json_add_str(b, "returnDate", return_date);
+    /* Lượt 1 gửi kèm returnDate để server kiểm tra ngày về hợp lệ; lượt 2 là tìm một chiều. */
+    if (!back && *fp.trip.return_date) json_add_str(b, "returnDate", fp.trip.return_date);
     json_add_str(b, "class", app->last_search.flight_class);
     json_add_int(b, "adults", app->last_search.adults);
     json_add_int(b, "children", app->last_search.children);
     json_add_int(b, "infants", app->last_search.infants);
     net_request(app, MSG_FLIGHT_SEARCH, json_finish(b), on_search_reply);
+}
+
+void flights_page_search(App *app, const char *from, const char *to, const char *date, const char *return_date) {
+    const char *flight_class = home_page_selected_class(app);
+    app->last_search.adults = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(app->adults));
+    app->last_search.children = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(app->children));
+    app->last_search.infants = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(app->infants));
+    g_strlcpy(app->last_search.flight_class, flight_class ? flight_class : "economy",
+              sizeof app->last_search.flight_class);
+
+    /* Chụp lại hành trình: lượt 2 của khứ hồi cần đảo chiều mà form trang chủ có thể đã bị sửa. */
+    memset(&fp.trip, 0, sizeof fp.trip);
+    g_strlcpy(fp.trip.from, from, sizeof fp.trip.from);
+    g_strlcpy(fp.trip.to, to, sizeof fp.trip.to);
+    g_strlcpy(fp.trip.date, date, sizeof fp.trip.date);
+    g_strlcpy(fp.trip.return_date, return_date ? return_date : "", sizeof fp.trip.return_date);
+    g_strlcpy(fp.trip.from_name, gtk_editable_get_text(GTK_EDITABLE(app->from)), sizeof fp.trip.from_name);
+    g_strlcpy(fp.trip.to_name, gtk_editable_get_text(GTK_EDITABLE(app->to)), sizeof fp.trip.to_name);
+    search_leg(app);
 }
 
 static void on_edit_search(GtkButton *button, gpointer data) {
@@ -567,7 +686,9 @@ GtkWidget *flights_page_new(App *app) {
     gtk_widget_set_valign(fp.bar_cities, GTK_ALIGN_CENTER);
     gtk_box_append(GTK_BOX(bar), fp.bar_cities);
     gtk_box_append(GTK_BOX(bar), ui_spacer());
-    gtk_box_append(GTK_BOX(bar), bar_item("Chuyến đi", &fp.bar_date, NULL));
+    GtkWidget *date_item = bar_item("Chuyến đi", &fp.bar_date, NULL);
+    fp.bar_date_caption = gtk_widget_get_first_child(date_item); /* nhãn "Chuyến đi"/"Chuyến về" */
+    gtk_box_append(GTK_BOX(bar), date_item);
     gtk_box_append(GTK_BOX(bar), bar_item("Hành khách", &fp.bar_pax, "users"));
     gtk_box_append(GTK_BOX(bar), bar_item("Hạng ghế", &fp.bar_class, NULL));
     GtkWidget *edit = ui_button("Sửa tìm kiếm", "secondary-button", G_CALLBACK(on_edit_search), app);
@@ -594,6 +715,19 @@ GtkWidget *flights_page_new(App *app) {
     fp.error = ui_label("", "form-error");
     gtk_widget_set_visible(fp.error, FALSE);
     gtk_box_append(GTK_BOX(right), fp.error);
+
+    /* Dải hướng dẫn khứ hồi (ẩn khi tìm một chiều) */
+    fp.leg_banner = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+    gtk_widget_add_css_class(fp.leg_banner, "picking-banner");
+    fp.leg_text = ui_label("", NULL);
+    gtk_widget_set_hexpand(fp.leg_text, TRUE);
+    gtk_widget_set_valign(fp.leg_text, GTK_ALIGN_CENTER);
+    gtk_box_append(GTK_BOX(fp.leg_banner), fp.leg_text);
+    fp.leg_change = ui_button("‹  Đổi chuyến đi", "secondary-button", G_CALLBACK(on_change_outbound), app);
+    gtk_widget_set_valign(fp.leg_change, GTK_ALIGN_CENTER);
+    gtk_box_append(GTK_BOX(fp.leg_banner), fp.leg_change);
+    gtk_widget_set_visible(fp.leg_banner, FALSE);
+    gtk_box_append(GTK_BOX(right), fp.leg_banner);
 
     fp.compare_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
     gtk_box_append(GTK_BOX(right), fp.compare_box);

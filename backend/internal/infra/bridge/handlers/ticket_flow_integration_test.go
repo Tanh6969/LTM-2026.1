@@ -42,9 +42,10 @@ func TestTicketFlowIntegration(t *testing.T) {
 		return code
 	}
 	n := &NativeStore{Pool: pool}
+	backSeat := seat(back)
 	created, err := n.CreateBooking(ctx, 0, bookingCreateRequest{FlightID: flexInt64(outward), ReturnFlightID: flexInt64(back), Class: "economy",
 		Contact:    contactInput{Name: "Nguyen Van An", Email: "an@example.com", Phone: "0912345678"},
-		Passengers: []passengerInput{{Type: "adult", FirstName: "An", LastName: "Nguyen", Gender: "Male", BirthDate: "1990-01-01", IDNumber: "A12345678", SeatCode: seat(outward), ReturnSeatCode: seat(back)}}})
+		Passengers: []passengerInput{{Type: "adult", FirstName: "An", LastName: "Nguyen", Gender: "Male", BirthDate: "1990-01-01", IDNumber: "A12345678", SeatCode: seat(outward), ReturnSeatCode: backSeat}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,6 +68,13 @@ func TestTicketFlowIntegration(t *testing.T) {
 	}
 	if _, err := n.Pay(ctx, paymentRequest{PNR: pnr, Email: "an@example.com", Method: "card", TestCard: "4242424242424242"}); err != nil {
 		t.Fatal(err)
+	}
+	// Ghe chieu ve da co nguoi dat: loi phai la RETURN_SEAT_TAKEN de client bo chon dung chieu.
+	_, err = n.CreateBooking(ctx, 0, bookingCreateRequest{FlightID: flexInt64(outward), ReturnFlightID: flexInt64(back), Class: "economy",
+		Contact:    contactInput{Name: "Tran Thi Binh", Email: "binh@example.com", Phone: "0912345679"},
+		Passengers: []passengerInput{{Type: "adult", FirstName: "Binh", LastName: "Tran", Gender: "Female", BirthDate: "1992-02-02", IDNumber: "B12345678", SeatCode: seat(outward), ReturnSeatCode: backSeat}}})
+	if err == nil || err.Error() != "RETURN_SEAT_TAKEN:"+backSeat {
+		t.Fatalf("want RETURN_SEAT_TAKEN:%s, got %v", backSeat, err)
 	}
 	var bookingID int64
 	if err := pool.QueryRow(ctx, `SELECT booking_id FROM Bookings WHERE pnr=$1`, pnr).Scan(&bookingID); err != nil {

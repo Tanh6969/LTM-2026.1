@@ -23,6 +23,9 @@ static struct {
     GtkWidget *search_error;      /**< lỗi nhập ngay dưới form */
     GtkWidget *from_list, *to_list;   /**< danh sách sân bay trong popover */
     GtkWidget *from_empty, *to_empty; /**< nhãn "không tìm thấy" */
+    GtkWidget *return_field;      /**< ô "Ngày về" (chỉ hiện khi chọn Khứ hồi) */
+    GtkWidget *one_way, *round_trip;  /**< hai nút viên thuốc chọn loại hành trình */
+    gboolean round_trip_mode;     /**< TRUE = đang chọn Khứ hồi */
 } home;
 
 /* ========================================================================= */
@@ -328,8 +331,9 @@ static void on_search_clicked(GtkWidget *widget, gpointer data) {
     char *to = airport_code(gtk_editable_get_text(GTK_EDITABLE(app->to)));
     char date[11] = "", return_date[11] = "";
     gboolean date_ok = normalize_date(gtk_editable_get_text(GTK_EDITABLE(app->date)), date);
-    const char *return_text = gtk_editable_get_text(GTK_EDITABLE(app->return_date));
-    gboolean return_ok = !*return_text || normalize_date(return_text, return_date);
+    /* Một chiều: bỏ qua ô Ngày về (dù còn chữ cũ trong đó). Khứ hồi: bắt buộc nhập. */
+    gboolean return_ok = !home.round_trip_mode ||
+                         normalize_date(gtk_editable_get_text(GTK_EDITABLE(app->return_date)), return_date);
     int adults = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(app->adults));
     int children = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(app->children));
     int infants = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(app->infants));
@@ -344,7 +348,7 @@ static void on_search_clicked(GtkWidget *widget, gpointer data) {
     else if (strcmp(from, to) == 0) error = "Điểm đi và điểm đến phải khác nhau.";
     else if (!date_ok || !valid_date(date, today)) error = "Ngày đi phải theo dạng DD/MM/YYYY, từ hôm nay đến 1 năm tới.";
     else if (!return_ok || (*return_date && (!valid_date(return_date, today) || strcmp(return_date, date) < 0)))
-        error = "Ngày về phải sau ngày đi (hoặc để trống).";
+        error = "Khứ hồi cần ngày về theo dạng DD/MM/YYYY, không trước ngày đi.";
     else if (adults + children > 9) error = "Tối đa 9 hành khách có ghế (người lớn + trẻ em).";
     else if (infants > adults) error = "Mỗi em bé cần đi kèm một người lớn.";
 
@@ -359,6 +363,36 @@ static void on_search_clicked(GtkWidget *widget, gpointer data) {
     g_free(from);
     g_free(to);
 }
+
+/* Chọn loại hành trình: hiện/ẩn ô "Ngày về" và tô viên thuốc đang chọn.
+ * Bật Khứ hồi mà ô Ngày về còn trống thì gợi ý ngày đi + 3 ngày. */
+static void set_trip_mode(App *app, gboolean round_trip) {
+    home.round_trip_mode = round_trip;
+    gtk_widget_set_visible(home.return_field, round_trip);
+    gtk_widget_remove_css_class(round_trip ? home.one_way : home.round_trip, "is-active");
+    gtk_widget_add_css_class(round_trip ? home.round_trip : home.one_way, "is-active");
+    app_set_inline_error(home.search_error, NULL);
+
+    char date[11];
+    if (round_trip && !*gtk_editable_get_text(GTK_EDITABLE(app->return_date)) &&
+        normalize_date(gtk_editable_get_text(GTK_EDITABLE(app->date)), date)) {
+        char *iso = g_strdup_printf("%sT00:00:00+07:00", date);
+        GDateTime *day = g_date_time_new_from_iso8601(iso, NULL);
+        if (day) {
+            GDateTime *back = g_date_time_add_days(day, 3);
+            char *text = g_date_time_format(back, "%d/%m/%Y");
+            gtk_editable_set_text(GTK_EDITABLE(app->return_date), text);
+            g_free(text);
+            g_date_time_unref(back);
+            g_date_time_unref(day);
+        }
+        g_free(iso);
+    }
+    if (round_trip) gtk_widget_grab_focus(app->return_date);
+}
+
+static void on_one_way_clicked(GtkButton *button, gpointer app) { (void)button; set_trip_mode(app, FALSE); }
+static void on_round_trip_clicked(GtkButton *button, gpointer app) { (void)button; set_trip_mode(app, TRUE); }
 
 static void on_swap_clicked(GtkButton *button, gpointer data) {
     (void)button;
@@ -465,10 +499,11 @@ static GtkWidget *search_card(App *app) {
     GtkWidget *date = date_field("Ngày đi", tomorrow_text, "DD/MM/YYYY", &app->date);
     gtk_widget_add_css_class(date, "search-field-date");
     gtk_box_append(GTK_BOX(form), date);
-    /* App mới hỗ trợ một chiều nên ẩn ô "Ngày về" (web cũng chỉ hiện khi chọn Khứ hồi). */
-    GtkWidget *return_field = date_field("Ngày về", "", "DD/MM/YYYY", &app->return_date);
-    gtk_widget_set_visible(return_field, FALSE);
-    gtk_box_append(GTK_BOX(form), return_field);
+    /* Ô "Ngày về" chỉ hiện khi chọn Khứ hồi (giống web). */
+    home.return_field = date_field("Ngày về", "", "DD/MM/YYYY", &app->return_date);
+    gtk_widget_add_css_class(home.return_field, "search-field-date");
+    gtk_widget_set_visible(home.return_field, FALSE);
+    gtk_box_append(GTK_BOX(form), home.return_field);
     g_free(tomorrow_text);
     g_date_time_unref(tomorrow);
 
@@ -493,12 +528,12 @@ static GtkWidget *search_card(App *app) {
     GtkWidget *options = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 18);
     gtk_widget_add_css_class(options, "search-options");
     GtkWidget *trips = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    GtkWidget *one_way = ui_label("Một chiều", "trip-pill");
-    gtk_widget_add_css_class(one_way, "is-active");
-    GtkWidget *round_trip = ui_label("Khứ hồi", "trip-pill");
-    gtk_widget_set_tooltip_text(round_trip, "Đặt vé khứ hồi sẽ có ở phiên bản sau.");
-    gtk_box_append(GTK_BOX(trips), one_way);
-    gtk_box_append(GTK_BOX(trips), round_trip);
+    home.one_way = ui_button("Một chiều", "trip-pill", G_CALLBACK(on_one_way_clicked), app);
+    gtk_widget_add_css_class(home.one_way, "is-active");
+    home.round_trip = ui_button("Khứ hồi", "trip-pill", G_CALLBACK(on_round_trip_clicked), app);
+    gtk_widget_set_tooltip_text(home.round_trip, "Chọn chuyến đi, rồi chuyến về; đặt chung một mã đặt chỗ, thanh toán một lần.");
+    gtk_box_append(GTK_BOX(trips), home.one_way);
+    gtk_box_append(GTK_BOX(trips), home.round_trip);
     gtk_box_append(GTK_BOX(options), trips);
 
     gtk_box_append(GTK_BOX(options), counter("Người lớn", "Từ 12 tuổi", 1, 9, 1, &app->adults));

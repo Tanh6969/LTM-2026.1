@@ -90,31 +90,36 @@ void booking_refresh_summary(void) {
     ui_clear_box(box);
     gtk_box_append(GTK_BOX(box), ui_label("Tóm tắt đặt chỗ", "summary-title"));
 
-    if (!g_booking.loaded) {
+    if (!draft_loaded()) {
         gtk_box_append(GTK_BOX(box), ui_label("Đang tải thông tin chuyến bay...", "muted"));
         return;
     }
 
-    char *route = g_strdup_printf("%s  →  %s", g_booking.from_code, g_booking.to_code);
-    gtk_box_append(GTK_BOX(box), ui_label(route, "summary-route"));
-    g_free(route);
-    char *cities = g_strdup_printf("%s – %s", g_booking.from_city, g_booking.to_city);
-    gtk_box_append(GTK_BOX(box), ui_label(cities, "muted"));
-    g_free(cities);
+    gboolean round_trip = draft_is_round_trip();
+    for (int l = 0; l < g_booking.leg_count; l++) {
+        const FlightLeg *leg = &g_booking.leg[l];
+        if (round_trip) gtk_box_append(GTK_BOX(box), ui_label(l == LEG_OUT ? "CHIỀU ĐI" : "CHIỀU VỀ", "field-caption"));
+        char *route = g_strdup_printf("%s  →  %s", leg->from_code, leg->to_code);
+        gtk_box_append(GTK_BOX(box), ui_label(route, "summary-route"));
+        g_free(route);
+        char *cities = g_strdup_printf("%s – %s", leg->from_city, leg->to_city);
+        gtk_box_append(GTK_BOX(box), ui_label(cities, "muted"));
+        g_free(cities);
 
-    char *day = fmt_date_long(g_booking.departure);
-    char *dep = fmt_time(g_booking.departure, "%H:%M");
-    char *arr = fmt_time(g_booking.arrival, "%H:%M");
-    char *when = g_strdup_printf("%s · %s – %s", day, dep, arr);
-    gtk_box_append(GTK_BOX(box), ui_label(when, "summary-line"));
-    char *flight = g_strdup_printf("%s · %s", g_booking.flight_number, g_booking.airline);
-    gtk_box_append(GTK_BOX(box), ui_label(flight, "summary-line"));
+        char *day = fmt_date_long(leg->departure);
+        char *dep = fmt_time(leg->departure, "%H:%M");
+        char *arr = fmt_time(leg->arrival, "%H:%M");
+        char *when = g_strdup_printf("%s · %s – %s", day, dep, arr);
+        gtk_box_append(GTK_BOX(box), ui_label(when, "summary-line"));
+        char *flight = g_strdup_printf("%s · %s", leg->flight_number, leg->airline);
+        gtk_box_append(GTK_BOX(box), ui_label(flight, "summary-line"));
+        g_free(day); g_free(dep); g_free(arr); g_free(when); g_free(flight);
+    }
     gtk_box_append(GTK_BOX(box), ui_key_value("Hạng vé", fmt_class_name(g_booking.flight_class), NULL, NULL));
-    g_free(day); g_free(dep); g_free(arr); g_free(when); g_free(flight);
 
     gtk_box_append(GTK_BOX(box), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
 
-    /* Giá theo từng loại khách: "2 × Người lớn ....... 3.700.000 đ" */
+    /* Giá theo từng loại khách: "2 × Người lớn ....... 3.700.000 đ" (khứ hồi: đã cộng cả hai chiều) */
     struct { int n; PassengerType type; } groups[] = {
         {g_booking.adults, PAX_ADULT}, {g_booking.children, PAX_CHILD}, {g_booking.infants, PAX_INFANT}};
     for (gsize i = 0; i < G_N_ELEMENTS(groups); i++) {
@@ -124,9 +129,12 @@ void booking_refresh_summary(void) {
         gtk_box_append(GTK_BOX(box), ui_key_value(key, value, NULL, NULL));
         g_free(key); g_free(value);
     }
-    char *seats = draft_seat_list();
-    gtk_box_append(GTK_BOX(box), ui_key_value("Ghế", *seats ? seats : "Chưa chọn", NULL, NULL));
-    g_free(seats);
+    for (int l = 0; l < g_booking.leg_count; l++) {
+        char *seats = draft_seat_list(l);
+        gtk_box_append(GTK_BOX(box), ui_key_value(round_trip ? (l == LEG_OUT ? "Ghế chiều đi" : "Ghế chiều về") : "Ghế",
+                                                  *seats ? seats : "Chưa chọn", NULL, NULL));
+        g_free(seats);
+    }
     if (*g_booking.pnr) gtk_box_append(GTK_BOX(box), ui_key_value("Mã đặt chỗ", g_booking.pnr, "summary-pnr", NULL));
 
     gtk_box_append(GTK_BOX(box), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
@@ -135,7 +143,9 @@ void booking_refresh_summary(void) {
     char *total = fmt_money(draft_total());
     gtk_box_append(GTK_BOX(box), ui_label(total, "price-total"));
     g_free(total);
-    gtk_box_append(GTK_BOX(box), ui_label("Giá đã gồm thuế và phí. Trẻ em 75%, em bé 10% giá người lớn.", "summary-note"));
+    gtk_box_append(GTK_BOX(box), ui_label(round_trip
+        ? "Giá khứ hồi = giá chiều đi + giá chiều về, đã gồm thuế và phí. Trẻ em 75%, em bé 10% giá người lớn."
+        : "Giá đã gồm thuế và phí. Trẻ em 75%, em bé 10% giá người lớn.", "summary-note"));
 }
 
 /* ========================================================================= */
@@ -149,7 +159,7 @@ static void copy_str(char *dst, gsize size, JsonObject *obj, const char *key) {
 static void on_seat_map_reply(App *app, const NetReply *reply) {
     if (reply->error || reply->status) {
         char *msg = fmt_reply_error(reply);
-        if (!g_booking.loaded) step_flight_show_error(msg);
+        if (!draft_loaded()) step_flight_show_error(msg);
         app_set_status(app, msg);
         g_free(msg);
         return;
@@ -157,57 +167,65 @@ static void on_seat_map_reply(App *app, const NetReply *reply) {
     JsonParser *parser = NULL;
     JsonObject *obj = json_parse_object(reply->body, &parser);
     JsonObject *f = json_obj(obj, "flight");
-    /* Bỏ qua phản hồi cũ nếu người dùng đã chuyển sang đặt chuyến khác. */
-    if (!f || strcmp(json_str(f, "flightId"), g_booking.flight_id) != 0) {
+    /* Phản hồi thuộc chặng nào? Không thuộc đơn hiện tại (người dùng đã chuyển sang đặt
+     * chuyến khác trong lúc chờ) thì bỏ qua. */
+    int l = f ? draft_leg_of(json_str(f, "flightId")) : -1;
+    if (l < 0) {
         if (parser) g_object_unref(parser);
         return;
     }
+    FlightLeg *leg = &g_booking.leg[l];
 
-    copy_str(g_booking.flight_number, sizeof g_booking.flight_number, f, "flightNumber");
-    copy_str(g_booking.airline, sizeof g_booking.airline, f, "airline");
-    copy_str(g_booking.aircraft, sizeof g_booking.aircraft, f, "aircraft");
-    copy_str(g_booking.from_code, sizeof g_booking.from_code, f, "departureCity");
-    copy_str(g_booking.from_city, sizeof g_booking.from_city, f, "departureCityName");
-    copy_str(g_booking.to_code, sizeof g_booking.to_code, f, "arrivalCity");
-    copy_str(g_booking.to_city, sizeof g_booking.to_city, f, "arrivalCityName");
-    copy_str(g_booking.departure, sizeof g_booking.departure, f, "departureTime");
-    copy_str(g_booking.arrival, sizeof g_booking.arrival, f, "arrivalTime");
-    copy_str(g_booking.flight_status, sizeof g_booking.flight_status, f, "status");
-    g_booking.duration = (int)json_int(f, "durationMinutes");
+    copy_str(leg->flight_number, sizeof leg->flight_number, f, "flightNumber");
+    copy_str(leg->airline, sizeof leg->airline, f, "airline");
+    copy_str(leg->aircraft, sizeof leg->aircraft, f, "aircraft");
+    copy_str(leg->from_code, sizeof leg->from_code, f, "departureCity");
+    copy_str(leg->from_city, sizeof leg->from_city, f, "departureCityName");
+    copy_str(leg->to_code, sizeof leg->to_code, f, "arrivalCity");
+    copy_str(leg->to_city, sizeof leg->to_city, f, "arrivalCityName");
+    copy_str(leg->departure, sizeof leg->departure, f, "departureTime");
+    copy_str(leg->arrival, sizeof leg->arrival, f, "arrivalTime");
+    copy_str(leg->flight_status, sizeof leg->flight_status, f, "status");
+    leg->duration = (int)json_int(f, "durationMinutes");
     if (json_int(obj, "holdMinutes") > 0) g_booking.hold_minutes = (int)json_int(obj, "holdMinutes");
 
     /* Giá + điều kiện của đúng hạng ghế khách đã chọn. */
-    g_booking.fare = 0;
+    leg->fare = 0;
     JsonArray *fares = json_arr(obj, "fares");
     for (guint i = 0; fares && i < json_array_get_length(fares); i++) {
         JsonObject *fare = json_array_get_object_element(fares, i);
         if (strcmp(json_str(fare, "class"), g_booking.flight_class) != 0) continue;
-        g_booking.fare = json_int(fare, "price");
-        g_booking.baggage_kg = (int)json_int(fare, "checkedBaggageKg");
-        g_booking.change_fee = json_int(fare, "changeFee");
-        g_booking.cancel_fee = json_int(fare, "cancelFee");
+        leg->fare = json_int(fare, "price");
+        leg->baggage_kg = (int)json_int(fare, "checkedBaggageKg");
+        leg->change_fee = json_int(fare, "changeFee");
+        leg->cancel_fee = json_int(fare, "cancelFee");
     }
-    gboolean first_load = !g_booking.loaded;
-    g_booking.loaded = TRUE;
-    if (first_load) app_set_status(app, "Đã tải thông tin chuyến bay. Bấm \"Tiếp tục\" để nhập thông tin hành khách.");
+    gboolean was_loaded = draft_loaded();
+    leg->loaded = TRUE;
+    if (!was_loaded && draft_loaded())
+        app_set_status(app, "Đã tải thông tin chuyến bay. Bấm \"Tiếp tục\" để nhập thông tin hành khách.");
 
-    step_seats_set_map(app, (int)json_int(obj, "rows"), (int)json_int(obj, "columns"), json_arr(obj, "seats"));
+    /* Sơ đồ ghế chỉ vẽ khi bước 3 đang hiện đúng chặng này. */
+    if (l == step_seats_current_leg())
+        step_seats_set_map(app, l, (int)json_int(obj, "rows"), (int)json_int(obj, "columns"), json_arr(obj, "seats"));
     if (flow.current == STEP_FLIGHT) step_flight_enter(app);
     booking_refresh_summary();
     if (parser) g_object_unref(parser);
 }
 
-void booking_reload_seat_map(App *app) {
+void booking_reload_seat_map(App *app, int leg) {
+    if (leg < 0 || leg >= g_booking.leg_count) return;
     JsonBuilder *b = json_begin();
-    json_add_str(b, "flightId", g_booking.flight_id);
+    json_add_str(b, "flightId", g_booking.leg[leg].flight_id);
     net_request(app, MSG_SEAT_MAP, json_finish(b), on_seat_map_reply);
 }
 
 void booking_on_seat_map_changed(App *app, const char *flight_id) {
     const char *page = gtk_stack_get_visible_child_name(GTK_STACK(app->stack));
+    int leg = draft_leg_of(flight_id);
     if (g_strcmp0(page, PAGE_BOOKING) == 0 && flow.current == STEP_SEATS &&
-        g_strcmp0(flight_id, g_booking.flight_id) == 0) {
-        booking_reload_seat_map(app);
+        leg >= 0 && leg == step_seats_current_leg()) {
+        booking_reload_seat_map(app, leg);
     }
 }
 
@@ -253,13 +271,13 @@ void booking_go(App *app, BookingStep step) {
     booking_refresh_summary();
 }
 
-void booking_start(App *app, const char *flight_id) {
+void booking_start(App *app, const char *flight_id, const char *return_flight_id) {
     booking_release_hold(app); /* đơn cũ chưa thanh toán thì trả ghế lại */
-    draft_reset(flight_id, app->last_search.adults, app->last_search.children,
+    draft_reset(flight_id, return_flight_id, app->last_search.adults, app->last_search.children,
                 app->last_search.infants, app->last_search.flight_class);
     app_show_page(app, PAGE_BOOKING);
     booking_go(app, STEP_FLIGHT);
-    booking_reload_seat_map(app);
+    for (int l = 0; l < g_booking.leg_count; l++) booking_reload_seat_map(app, l); /* tải thông tin mọi chặng */
     app_set_status(app, "Đang tải thông tin chuyến bay...");
 }
 

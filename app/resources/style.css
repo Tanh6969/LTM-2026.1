@@ -715,6 +715,9 @@ headerbar {
 .pax-pick-name { color: #182436; font-weight: 700; }
 .pax-pick-seat { color: #e8604c; font-weight: 800; }
 .pax-pick-missing { color: #b45309; font-weight: 700; }
+/* Khứ hồi: tab Chiều đi / Chiều về (dùng chung kiểu .pax-pick) */
+.leg-tab { font-weight: 800; color: #182436; padding: 12px 16px; }
+.leg-tab.is-active { color: #c2410c; }
 .picking-banner {
     background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 10px;
     color: #1d4ed8; font-weight: 700; padding: 10px 14px;
@@ -829,6 +832,8 @@ spinbutton.counter > button:hover { background-color: #fff1ee; }
 .search-option-label { color: #6b7280; }
 .trip-pill { background-color: #e5e7eb; border-radius: 6px; color: #334155; font-weight: 600; padding: 7px 16px; }
 .trip-pill.is-active { background-color: #e8604c; color: white; }
+button.trip-pill { background-image: none; border: none; box-shadow: none; min-height: 0; }
+button.trip-pill:hover:not(.is-active) { background-color: #d1d5db; }
 .search-error { padding: 0 8px 4px; }
 
 /* ---- Footer (giống web/src/components/footer.jsx) ---- */

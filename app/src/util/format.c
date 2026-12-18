@@ -98,6 +98,8 @@ static const struct { const char *code; const char *text; } ERRORS[] = {
     /* đặt vé */
     {"FLIGHT_NOT_FOUND", "Không tìm thấy chuyến bay. Hãy tìm lại chuyến khác."},
     {"FLIGHT_CLOSED", "Chuyến bay đã khởi hành hoặc bị hủy, không thể đặt vé."},
+    {"RETURN_FLIGHT_NOT_FOUND", "Không tìm thấy chuyến chiều về hoặc chuyến này không bán hạng vé đã chọn."},
+    {"INVALID_RETURN_FLIGHT", "Chuyến chiều về không hợp lệ: phải bay ngược hành trình và cất cánh sau khi chuyến đi hạ cánh."},
     {"INVALID_CLASS", "Hạng ghế không hợp lệ."},
     {"INVALID_CONTACT", "Thông tin liên hệ chưa hợp lệ: cần họ tên, email đúng định dạng và SĐT 10 chữ số."},
     {"INVALID_PASSENGERS", "Số hành khách không hợp lệ: cần ít nhất 1 người lớn, tối đa 9 người có ghế, số em bé không vượt số người lớn."},
@@ -125,6 +127,7 @@ static const char *passenger_field(const char *field) {
     if (!g_strcmp0(field, "age")) return "tuổi không khớp loại khách (Người lớn từ 12 tuổi, Trẻ em 2–11 tuổi, Em bé dưới 2 tuổi)";
     if (!g_strcmp0(field, "idNumber")) return "số CCCD/hộ chiếu cần 6–20 chữ hoặc số";
     if (!g_strcmp0(field, "seatCode")) return "em bé không có ghế riêng";
+    if (!g_strcmp0(field, "returnSeatCode")) return "ghế chiều về không hợp lệ";
     return "thông tin chưa hợp lệ";
 }
 
@@ -134,18 +137,23 @@ static char *translate_detailed(const char *code) {
     if (!detail) return NULL;
     detail++;
 
+    /* Ghế chiều về có mã riêng (RETURN_...) vì cùng mã ghế có thể có ở cả hai chuyến. */
+    gboolean back = g_str_has_prefix(code, "RETURN_");
+    const char *leg = back ? " chiều về" : "";
+    if (back) code += strlen("RETURN_");
+
     if (g_str_has_prefix(code, "SEAT_TAKEN:")) {
         char **seats = g_strsplit(detail, ",", -1);   /* "12A,12B" -> "12A, 12B" */
         char *list = g_strjoinv(", ", seats);
         g_strfreev(seats);
-        char *text = g_strdup_printf("Ghế %s vừa được khách khác giữ. Sơ đồ đã cập nhật, vui lòng chọn ghế khác.", list);
+        char *text = g_strdup_printf("Ghế%s %s vừa được khách khác giữ. Sơ đồ đã cập nhật, vui lòng chọn ghế khác.", leg, list);
         g_free(list);
         return text;
     }
     if (g_str_has_prefix(code, "SEAT_REQUIRED:"))
-        return g_strdup_printf("Hành khách %s chưa chọn ghế.", detail);
+        return g_strdup_printf("Hành khách %s chưa chọn ghế%s.", detail, leg);
     if (g_str_has_prefix(code, "SEAT_DUPLICATE:"))
-        return g_strdup_printf("Ghế %s đang được chọn cho hai hành khách.", detail);
+        return g_strdup_printf("Ghế%s %s đang được chọn cho hai hành khách.", leg, detail);
     if (g_str_has_prefix(code, "SEAT_NOT_FOUND:"))
         return g_strdup_printf("Ghế %s không tồn tại trên chuyến bay.", detail);
     if (g_str_has_prefix(code, "SEAT_CLASS_MISMATCH:"))

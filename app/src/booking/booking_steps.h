@@ -35,8 +35,9 @@ BookingStep booking_current_step(void);
 /** Vẽ lại khung "Tóm tắt đặt chỗ" bên phải từ g_booking. */
 void booking_refresh_summary(void);
 
-/** Gửi SEAT_MAP_GET cho chuyến đang đặt (kết quả: cập nhật g_booking + sơ đồ ghế). */
-void booking_reload_seat_map(App *app);
+/** Gửi SEAT_MAP_GET cho chặng @p leg (kết quả: cập nhật g_booking.leg[leg]; nếu bước 3 đang
+ *  hiện đúng chặng đó thì vẽ lại sơ đồ ghế). */
+void booking_reload_seat_map(App *app, int leg);
 
 /** Gửi BOOKING_RELEASE để nhả ghế đang giữ (không chờ kết quả). */
 void booking_release_hold(App *app);
@@ -56,8 +57,10 @@ void step_passengers_show_error(const char *message);
 /* ---- Bước 3: step_seats.c ---- */
 GtkWidget *step_seats_new(App *app);
 void step_seats_enter(App *app);
-/** Nạp sơ đồ ghế từ phản hồi SEAT_MAP_GET. */
-void step_seats_set_map(App *app, int rows, int columns, JsonArray *seats);
+/** Nạp sơ đồ ghế của chặng @p leg từ phản hồi SEAT_MAP_GET. */
+void step_seats_set_map(App *app, int leg, int rows, int columns, JsonArray *seats);
+/** Chặng đang hiện ở bước chọn ghế (LEG_OUT / LEG_BACK). */
+int step_seats_current_leg(void);
 
 /* ---- Bước 4: step_payment.c ---- */
 GtkWidget *step_payment_new(App *app);

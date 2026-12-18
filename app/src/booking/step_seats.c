@@ -9,6 +9,11 @@
  *
  * Khi client khác giữ/nhả ghế, server PUSH SEAT_MAP_CHANGED -> booking_flow.c gọi lại
  * SEAT_MAP_GET -> step_seats_set_map() cập nhật màu ghế ngay, không cần bấm gì.
+ *
+ * Khứ hồi: phía trên có 2 tab "Chiều đi" / "Chiều về". Mỗi lúc chỉ hiện sơ đồ của MỘT chặng
+ * (s3.leg); đổi tab thì tải sơ đồ chặng kia. Ghế lưu riêng từng chặng trong pax[i].seat[leg].
+ * "Tiếp tục" chỉ gửi BOOKING_CREATE khi CẢ HAI chặng đã đủ ghế; chiều nào còn thiếu thì tự
+ * chuyển sang tab đó. Ghế chiều về bị người khác giữ trước -> server trả "RETURN_SEAT_TAKEN:..".
  */
 #include "booking/booking_steps.h"
 
@@ -38,7 +43,11 @@ static struct {
     int n_seats, rows, cols;
     int index_at[MAX_ROWS + 1][MAX_COLS]; /**< (hàng, cột) -> vị trí trong seats[], -1 nếu không có */
     char built_flight[24];                /**< sơ đồ đang dựng là của chuyến nào */
+    int leg;                              /**< chặng đang chọn ghế: LEG_OUT / LEG_BACK */
+    guint generation;                     /**< g_booking.generation lần vào bước gần nhất */
 
+    GtkWidget *leg_tabs;   /**< hàng tab Chiều đi / Chiều về (ẩn nếu một chiều) */
+    GtkWidget *tab[MAX_LEGS];
     GtkWidget *cabin;      /**< chứa các hàng ghế */
     GtkWidget *pax_list;   /**< nút chọn hành khách */
     GtkWidget *banner, *picking, *next;
@@ -50,10 +59,13 @@ static struct {
 /* Tiện ích                                                                   */
 /* ========================================================================= */
 
-/* Hành khách nào đang giữ ghế @p code (chỉ trong đơn này); -1 nếu không ai. */
+/* Ghế của hành khách @p i trên chặng đang hiện. */
+#define SEAT_OF(i) (g_booking.pax[(i)].seat[s3.leg])
+
+/* Hành khách nào đang giữ ghế @p code trên chặng đang hiện (chỉ trong đơn này); -1 nếu không ai. */
 static int owner_of(const char *code) {
     for (int i = 0; i < g_booking.count; i++)
-        if (strcmp(g_booking.pax[i].seat, code) == 0) return i;
+        if (strcmp(SEAT_OF(i), code) == 0) return i;
     return -1;
 }
 
@@ -63,13 +75,18 @@ static const char *zone_title(const char *cls) {
     return "PHỔ THÔNG";
 }
 
-/* Hành khách tiếp theo (không phải em bé) chưa có ghế, bắt đầu tìm từ @p from; -1 nếu đủ. */
-static int next_without_seat(int from) {
+/* Hành khách (không phải em bé) chưa có ghế trên chặng @p leg, tìm từ @p from; -1 nếu đủ. */
+static int missing_on_leg(int leg, int from) {
     for (int k = 0; k < g_booking.count; k++) {
         int i = (from + k) % g_booking.count;
-        if (g_booking.pax[i].type != PAX_INFANT && !*g_booking.pax[i].seat) return i;
+        if (g_booking.pax[i].type != PAX_INFANT && !*g_booking.pax[i].seat[leg]) return i;
     }
     return -1;
+}
+
+/* Như trên, cho chặng đang hiện. */
+static int next_without_seat(int from) {
+    return missing_on_leg(s3.leg, from);
 }
 
 /* ========================================================================= */
@@ -141,8 +158,9 @@ static void refresh_passengers(App *app) {
             gtk_box_append(GTK_BOX(row), ui_label("Ngồi cùng người lớn", "muted"));
             gtk_widget_set_sensitive(button, FALSE);
         } else {
-            gtk_box_append(GTK_BOX(row), ui_label(*p->seat ? p->seat : "Chưa chọn",
-                                                  *p->seat ? "pax-pick-seat" : "pax-pick-missing"));
+            const char *seat = p->seat[s3.leg];
+            gtk_box_append(GTK_BOX(row), ui_label(*seat ? seat : "Chưa chọn",
+                                                  *seat ? "pax-pick-seat" : "pax-pick-missing"));
             if (i == s3.active) gtk_widget_add_css_class(button, "is-active");
             g_object_set_data(G_OBJECT(button), "index", GINT_TO_POINTER(i));
             g_signal_connect(button, "clicked", G_CALLBACK(on_pick_passenger), app);
@@ -159,14 +177,36 @@ static void refresh_passengers(App *app) {
         gtk_label_set_text(GTK_LABEL(s3.picking), text);
         g_free(text);
         g_free(name);
+    } else if (draft_is_round_trip() && s3.leg == LEG_OUT && missing_on_leg(LEG_BACK, 0) >= 0) {
+        gtk_label_set_text(GTK_LABEL(s3.picking), "Đã chọn đủ ghế chiều đi. Bấm tab \"Chiều về\" (hoặc \"Tiếp tục\") để chọn ghế chiều về.");
     } else {
         gtk_label_set_text(GTK_LABEL(s3.picking), "Đã chọn đủ ghế. Bấm vào một hành khách để đổi ghế.");
+    }
+}
+
+/* Tab chiều đi/về: "Chiều đi · HAN → SGN" + số ghế đã chọn. */
+static void refresh_tabs(void) {
+    gtk_widget_set_visible(s3.leg_tabs, draft_is_round_trip());
+    if (!draft_is_round_trip()) return;
+    int need = draft_seated_count();
+    for (int l = 0; l < MAX_LEGS; l++) {
+        const FlightLeg *leg = &g_booking.leg[l];
+        int chosen = 0;
+        for (int i = 0; i < g_booking.count; i++)
+            if (*g_booking.pax[i].seat[l]) chosen++;
+        char *text = g_strdup_printf("%s · %s → %s   (%d/%d ghế)", draft_leg_title(l),
+                                     leg->from_code, leg->to_code, chosen, need);
+        gtk_button_set_label(GTK_BUTTON(s3.tab[l]), text);
+        g_free(text);
+        if (l == s3.leg) gtk_widget_add_css_class(s3.tab[l], "is-active");
+        else gtk_widget_remove_css_class(s3.tab[l], "is-active");
     }
 }
 
 static void refresh_all(App *app) {
     for (int i = 0; i < s3.n_seats; i++)
         if (s3.seats[i].button) style_seat(&s3.seats[i]); /* ghế ngoài lưới thì không có nút */
+    refresh_tabs();
     refresh_passengers(app);
     booking_refresh_summary();
 }
@@ -186,13 +226,13 @@ static void on_seat_clicked(GtkButton *button, gpointer app) {
 
     if (owner >= 0 && (owner == s3.active || s3.active < 0)) {
         /* Bấm lại ghế của chính mình -> bỏ chọn, hành khách đó chọn lại. */
-        g_booking.pax[owner].seat[0] = '\0';
+        SEAT_OF(owner)[0] = '\0';
         s3.active = owner;
     } else {
         if (s3.active < 0) s3.active = next_without_seat(0);
         if (s3.active < 0) return;
-        if (owner >= 0) g_booking.pax[owner].seat[0] = '\0'; /* lấy ghế từ hành khách khác trong đơn */
-        g_strlcpy(g_booking.pax[s3.active].seat, s->code, sizeof g_booking.pax[s3.active].seat);
+        if (owner >= 0) SEAT_OF(owner)[0] = '\0'; /* lấy ghế từ hành khách khác trong đơn */
+        g_strlcpy(SEAT_OF(s3.active), s->code, sizeof SEAT_OF(s3.active));
         s3.active = next_without_seat(s3.active + 1);
     }
     app_set_inline_error(s3.banner, NULL);
@@ -212,7 +252,7 @@ static void on_auto_pick(GtkButton *button, gpointer app) {
                 continue;
             int p = next_without_seat(0);
             if (p < 0) goto done;
-            g_strlcpy(g_booking.pax[p].seat, s->code, sizeof g_booking.pax[p].seat);
+            g_strlcpy(SEAT_OF(p), s->code, sizeof SEAT_OF(p));
         }
     }
 done:
@@ -224,9 +264,31 @@ done:
 
 static void on_clear(GtkButton *button, gpointer app) {
     (void)button;
-    for (int i = 0; i < g_booking.count; i++) g_booking.pax[i].seat[0] = '\0';
+    for (int i = 0; i < g_booking.count; i++) SEAT_OF(i)[0] = '\0';
     s3.active = next_without_seat(0);
     refresh_all(app);
+}
+
+/* Chuyển sang chặng @p leg: tải sơ đồ ghế của chuyến đó (sơ đồ cũ được thay khi phản hồi về). */
+static void switch_leg(App *app, int leg) {
+    if (leg == s3.leg || leg < 0 || leg >= g_booking.leg_count) return;
+    s3.leg = leg;
+    s3.built_flight[0] = '\0'; /* buộc step_seats_set_map dựng lại khoang */
+    s3.n_seats = 0;
+    ui_clear_box(s3.cabin);
+    gtk_box_append(GTK_BOX(s3.cabin), ui_label("Đang tải sơ đồ ghế...", "muted"));
+    s3.active = next_without_seat(0);
+    refresh_all(app);
+    booking_reload_seat_map(app, leg);
+}
+
+static void on_tab_clicked(GtkButton *button, gpointer app) {
+    app_set_inline_error(s3.banner, NULL);
+    switch_leg(app, GPOINTER_TO_INT(g_object_get_data(G_OBJECT(button), "leg")));
+}
+
+int step_seats_current_leg(void) {
+    return s3.leg;
 }
 
 static void on_back(GtkButton *button, gpointer app) {
@@ -249,18 +311,24 @@ static void on_create_reply(App *app, const NetReply *reply) {
     if (reply->error || reply->status) {
         char *msg = fmt_reply_error(reply);
         char *code = reply_error_code(reply);
-        if (g_str_has_prefix(code, "SEAT_TAKEN:")) {
-            /* Bỏ chọn các ghế vừa bị người khác giữ, tải lại sơ đồ để thấy màu mới. */
-            char **taken = g_strsplit(code + strlen("SEAT_TAKEN:"), ",", -1);
-            for (int k = 0; taken[k]; k++) {
-                int owner = owner_of(taken[k]);
-                if (owner >= 0) g_booking.pax[owner].seat[0] = '\0';
-            }
+        gboolean back_taken = g_str_has_prefix(code, "RETURN_SEAT_TAKEN:");
+        if (back_taken || g_str_has_prefix(code, "SEAT_TAKEN:")) {
+            /* Bỏ chọn các ghế vừa bị người khác giữ (đúng chặng server báo), chuyển sang
+             * chặng đó và tải lại sơ đồ để thấy màu mới. */
+            int leg = back_taken ? LEG_BACK : LEG_OUT;
+            char **taken = g_strsplit(strchr(code, ':') + 1, ",", -1);
+            for (int k = 0; taken[k]; k++)
+                for (int i = 0; i < g_booking.count; i++)
+                    if (strcmp(g_booking.pax[i].seat[leg], taken[k]) == 0) g_booking.pax[i].seat[leg][0] = '\0';
             g_strfreev(taken);
-            s3.active = next_without_seat(0);
+            if (leg != s3.leg) {
+                switch_leg(app, leg);
+            } else {
+                s3.active = next_without_seat(0);
+                refresh_all(app);
+                booking_reload_seat_map(app, leg);
+            }
             app_set_inline_error(s3.banner, msg);
-            refresh_all(app);
-            booking_reload_seat_map(app);
         } else if (g_str_has_prefix(code, "INVALID_PASSENGER") || g_str_has_prefix(code, "INVALID_CONTACT")) {
             booking_go(app, STEP_PASSENGERS);
             step_passengers_show_error(msg);
@@ -292,10 +360,24 @@ static void on_continue(GtkButton *button, gpointer data) {
     (void)button;
     App *app = data;
     if (s3.submitting) return;
-    int missing = next_without_seat(0);
-    if (missing >= 0) {
+    /* Kiểm tra chặng đang hiện trước, rồi tới các chặng còn lại. */
+    for (int k = 0; k < g_booking.leg_count; k++) {
+        int leg = (s3.leg + k) % g_booking.leg_count;
+        int missing = missing_on_leg(leg, 0);
+        if (missing < 0) continue;
+        if (leg != s3.leg) {
+            /* Chặng này xong rồi, sang chặng còn thiếu (thường là: chọn xong chiều đi -> sang chiều về). */
+            switch_leg(app, leg);
+            char *msg = g_strdup_printf("Tiếp theo: chọn ghế %s (%s → %s).",
+                                        leg == LEG_BACK ? "chiều về" : "chiều đi",
+                                        g_booking.leg[leg].from_code, g_booking.leg[leg].to_code);
+            app_set_status(app, msg);
+            g_free(msg);
+            return;
+        }
         char *name = draft_passenger_name(missing);
-        char *msg = g_strdup_printf("%s chưa có ghế. Hãy chọn ghế hoặc bấm \"Chọn tự động\".", name);
+        char *msg = g_strdup_printf("%s chưa có ghế%s. Hãy chọn ghế hoặc bấm \"Chọn tự động\".", name,
+                                    draft_is_round_trip() ? (leg == LEG_BACK ? " chiều về" : " chiều đi") : "");
         app_set_inline_error(s3.banner, msg);
         s3.active = missing;
         refresh_passengers(app);
@@ -368,14 +450,15 @@ static void build_cabin(App *app) {
         }
         gtk_box_append(GTK_BOX(s3.cabin), row);
     }
-    g_strlcpy(s3.built_flight, g_booking.flight_id, sizeof s3.built_flight);
+    g_strlcpy(s3.built_flight, g_booking.leg[s3.leg].flight_id, sizeof s3.built_flight);
 }
 
-void step_seats_set_map(App *app, int rows, int cols, JsonArray *seats) {
+void step_seats_set_map(App *app, int leg, int rows, int cols, JsonArray *seats) {
     guint n = seats ? json_array_get_length(seats) : 0;
+    if (leg != s3.leg) return; /* phản hồi của chặng không còn hiện (người dùng đã đổi tab) */
     if (rows <= 0 || cols <= 0 || rows > MAX_ROWS || cols > MAX_COLS || n > MAX_SEATS) return;
 
-    gboolean same_layout = strcmp(s3.built_flight, g_booking.flight_id) == 0 &&
+    gboolean same_layout = strcmp(s3.built_flight, g_booking.leg[leg].flight_id) == 0 &&
                            s3.n_seats == (int)n && s3.rows == rows && s3.cols == cols;
     if (!same_layout) {
         s3.n_seats = (int)n;
@@ -403,7 +486,7 @@ void step_seats_set_map(App *app, int rows, int cols, JsonArray *seats) {
     if (!g_booking.holding) {
         GString *lost = g_string_new(NULL);
         for (int p = 0; p < g_booking.count; p++) {
-            char *code = g_booking.pax[p].seat;
+            char *code = g_booking.pax[p].seat[leg];
             if (!*code) continue;
             for (int i = 0; i < s3.n_seats; i++) {
                 if (strcmp(s3.seats[i].code, code) != 0) continue;
@@ -430,9 +513,16 @@ void step_seats_set_map(App *app, int rows, int cols, JsonArray *seats) {
 void step_seats_enter(App *app) {
     app_set_inline_error(s3.banner, NULL);
     set_submitting(FALSE);
+    if (s3.generation != g_booking.generation) { /* đơn mới: bắt đầu từ chiều đi */
+        s3.generation = g_booking.generation;
+        if (s3.leg != LEG_OUT) {
+            s3.leg = LEG_OUT;
+            s3.built_flight[0] = '\0';
+        }
+    }
     s3.active = next_without_seat(0);
     refresh_all(app);
-    booking_reload_seat_map(app); /* luôn lấy trạng thái ghế mới nhất khi vào bước */
+    booking_reload_seat_map(app, s3.leg); /* luôn lấy trạng thái ghế mới nhất khi vào bước */
 }
 
 /* ========================================================================= */
@@ -454,6 +544,18 @@ GtkWidget *step_seats_new(App *app) {
     gtk_widget_add_css_class(step, "booking-step");
     gtk_box_append(GTK_BOX(step), ui_label("Chọn chỗ ngồi", "section-title"));
     gtk_box_append(GTK_BOX(step), ui_label("Chọn một hành khách ở bên trái rồi bấm vào ghế. Sơ đồ cập nhật theo thời gian thực.", "muted"));
+
+    /* Tab chặng (chỉ hiện khi khứ hồi) */
+    s3.leg_tabs = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+    for (int l = 0; l < MAX_LEGS; l++) {
+        s3.tab[l] = ui_button("", "pax-pick", G_CALLBACK(on_tab_clicked), app);
+        gtk_widget_add_css_class(s3.tab[l], "leg-tab");
+        gtk_widget_set_hexpand(s3.tab[l], TRUE);
+        g_object_set_data(G_OBJECT(s3.tab[l]), "leg", GINT_TO_POINTER(l));
+        gtk_box_append(GTK_BOX(s3.leg_tabs), s3.tab[l]);
+    }
+    gtk_widget_set_visible(s3.leg_tabs, FALSE);
+    gtk_box_append(GTK_BOX(step), s3.leg_tabs);
 
     s3.banner = ui_label("", "form-error-banner");
     gtk_widget_set_visible(s3.banner, FALSE);

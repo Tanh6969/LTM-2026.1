@@ -59,7 +59,17 @@ func validateLegSeats(ctx context.Context, tx pgx.Tx, flightID int64, class stri
 	return nil
 }
 
-func holdLegSeats(ctx context.Context, tx pgx.Tx, flightID int64, codes []string, bookingID int64, until time.Time) (map[string]int64, error) {
+// seatTakenPrefix: ma loi khi ghe vua bi nguoi khac giu. Chieu ve dung "RETURN_SEAT_TAKEN:" vi
+// cung mot ma ghe (vd 12A) co o ca hai chuyen, client can biet bo chon ghe o chieu nao.
+func seatTakenPrefix(returnLeg bool) string {
+	if returnLeg {
+		return "RETURN_SEAT_TAKEN:"
+	}
+	return "SEAT_TAKEN:"
+}
+
+func holdLegSeats(ctx context.Context, tx pgx.Tx, leg bookingLeg, codes []string, bookingID int64, until time.Time) (map[string]int64, error) {
+	flightID := leg.id
 	rows, err := tx.Query(ctx, `UPDATE Seats SET status='held',held_until=$4,held_by_booking=$3
 		WHERE flight_id=$1 AND seat_code=ANY($2)
 		AND (status='available' OR (status='held' AND (held_until IS NULL OR held_until<=now())))
@@ -89,7 +99,7 @@ func holdLegSeats(ctx context.Context, tx pgx.Tx, flightID int64, codes []string
 				taken = append(taken, code)
 			}
 		}
-		return nil, conflict("SEAT_TAKEN:" + strings.Join(taken, ","))
+		return nil, conflict(seatTakenPrefix(leg.returnLeg) + strings.Join(taken, ","))
 	}
 	return ids, nil
 }

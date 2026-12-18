@@ -148,7 +148,7 @@ static void on_continue(GtkButton *button, gpointer data) {
 
     /* Hành khách: kiểm tra hết để mọi thẻ đều hiện lỗi của nó.
      * Ngày bay lấy theo giờ Việt Nam (server có thể trả giờ UTC). */
-    char *flight_day = fmt_time(g_booking.departure, "%Y-%m-%d");
+    char *flight_day = fmt_time(g_booking.leg[LEG_OUT].departure, "%Y-%m-%d");
     Passenger checked[MAX_PASSENGERS];
     int first_bad = -1;
     for (int i = 0; i < g_booking.count; i++)

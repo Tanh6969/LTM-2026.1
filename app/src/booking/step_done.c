@@ -2,6 +2,7 @@
  * @file step_done.c
  * @brief Bước 5 — Hoàn tất: mã đặt chỗ, thẻ lên máy bay từng hành khách, thông tin thanh toán.
  *        Nội dung dựng từ phản hồi PAYMENT_PAY (dữ liệu thật trong DB, không tự sinh ở client).
+ *        Khứ hồi: thẻ lên máy bay chia hai nhóm "Chiều đi" và "Chiều về" theo flightId của từng vé.
  */
 #include "booking/booking_steps.h"
 
@@ -56,11 +57,29 @@ void step_done_show(App *app, JsonObject *booking) {
     gtk_box_append(GTK_BOX(hero), pnr);
     gtk_box_append(GTK_BOX(s5.content), hero);
 
-    /* ---- Thẻ lên máy bay ---- */
-    gtk_box_append(GTK_BOX(s5.content), ui_label("Thẻ lên máy bay", "card-title"));
+    /* ---- Thẻ lên máy bay (khứ hồi: nhóm chiều đi trước, chiều về sau) ---- */
     JsonArray *tickets = json_arr(booking, "tickets");
-    for (guint i = 0; tickets && i < json_array_get_length(tickets); i++)
-        gtk_box_append(GTK_BOX(s5.content), ticket_view_pass(booking, json_array_get_object_element(tickets, i)));
+    guint n = tickets ? json_array_get_length(tickets) : 0;
+    JsonObject *legs[MAX_LEGS] = {json_obj(booking, "flight"), json_obj(booking, "returnFlight")};
+    int leg_count = legs[LEG_BACK] ? 2 : 1;
+    for (int l = 0; l < leg_count; l++) {
+        if (leg_count == 1) {
+            gtk_box_append(GTK_BOX(s5.content), ui_label("Thẻ lên máy bay", "card-title"));
+        } else {
+            char *caption = g_strdup_printf("Thẻ lên máy bay — %s: %s → %s · %s", l == LEG_OUT ? "Chiều đi" : "Chiều về",
+                                            json_str(legs[l], "departureCity"), json_str(legs[l], "arrivalCity"),
+                                            json_str(legs[l], "flightNumber"));
+            gtk_box_append(GTK_BOX(s5.content), ui_label(caption, "card-title"));
+            g_free(caption);
+        }
+        for (guint i = 0; i < n; i++) {
+            JsonObject *t = json_array_get_object_element(tickets, i);
+            /* Vé chiều về có flightId của returnFlight; mọi vé còn lại thuộc chiều đi. */
+            gboolean is_back = leg_count == 2 &&
+                g_strcmp0(json_str(t, "flightId"), json_str(legs[LEG_BACK], "flightId")) == 0;
+            if (is_back == (l == LEG_BACK)) gtk_box_append(GTK_BOX(s5.content), ticket_view_pass(booking, t));
+        }
+    }
 
     /* ---- Thanh toán ---- */
     GtkWidget *pay = ui_card("content-card", 8);

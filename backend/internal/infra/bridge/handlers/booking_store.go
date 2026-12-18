@@ -327,7 +327,7 @@ func (n *NativeStore) CreateBooking(ctx context.Context, userID int64, q booking
 	// 5. Giu ghe tung chieu trong cung transaction.
 	seatIDs := make(map[int64]map[string]int64, len(legs))
 	for _, leg := range legs {
-		ids, err := holdLegSeats(ctx, tx, leg.id, legCodes(q.Passengers, leg.returnLeg), bookingID, holdUntil)
+		ids, err := holdLegSeats(ctx, tx, leg, legCodes(q.Passengers, leg.returnLeg), bookingID, holdUntil)
 		if err != nil {
 			return nil, err
 		}
@@ -364,7 +364,7 @@ func (n *NativeStore) CreateBooking(ctx context.Context, userID int64, q booking
 				VALUES($1,$2,$3,$4,'Active',$5,$6) RETURNING ticket_id`, code, seat, q.Class, price, bookingID, leg.id).Scan(&ticketID)
 			var pgErr *pgconn.PgError
 			if errors.As(err, &pgErr) && pgErr.Code == "23505" {
-				return nil, conflict("SEAT_TAKEN:" + seatCode)
+				return nil, conflict(seatTakenPrefix(leg.returnLeg) + seatCode)
 			}
 			if err != nil {
 				return nil, err
