@@ -27,6 +27,10 @@ type NativeStore struct {
 	// Broadcast day tin PUSH toi moi client (gan bang Server.Broadcast trong main).
 	// De nil thi bo qua (vd trong test).
 	Broadcast func(t bridge.MsgType, payload any) error
+	// PushUser day tin toi moi ket noi dang dang nhap bang userID (Server.PushToUser). Nil = bo qua.
+	PushUser func(userID int64, t bridge.MsgType, payload any) int
+	// MailerAddress la noi netcore/bin/mail_server lang nghe. Rong = khong gui email.
+	MailerAddress string
 }
 type searchCache struct { until time.Time; data []map[string]any }
 

@@ -48,4 +48,5 @@ apply 000005_native_auth      "SELECT to_regclass('public.sessions') IS NOT NULL
 apply 000006_airports_compare "SELECT to_regclass('public.airports') IS NOT NULL"
 apply 000007_booking_flow     "SELECT to_regclass('public.idx_bookings_pending_hold') IS NOT NULL"
 apply 000008_ticket_outbox    "SELECT to_regclass('public.ticketoutbox') IS NOT NULL"
+apply 000009_email_outbox     "SELECT to_regclass('public.emailoutbox') IS NOT NULL"
 echo "Xong."

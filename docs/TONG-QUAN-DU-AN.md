@@ -486,7 +486,7 @@ Bố cục theo từng chức năng của đề bài. Mỗi chức năng ghi rõ
 | 10 | Ghi log message gửi/nhận | 1 | ⬜ **log chính ở C** | ✅ log bridge | — | 1 |
 | 11 | Chọn ghế | (thuộc đặt vé) | 🟡 chuyển tiếp push `SEAT_MAP_CHANGED` (chưa seq/ack) | ✅ | ✅ GTK4 | 4 |
 | 12 | Đặt vé và thanh toán mô phỏng | 3 | ⬜ chống trùng theo `req_id` (Go đã idempotent khi thanh toán) | ✅ | ✅ GTK4 | 5 |
-| 13 | Sinh mã vé điện tử và gửi qua mail | 2 | ⬜ **SMTP ở C** | 🟡 mã vé đã có | ⬜ | 6 |
+| 13 | Sinh mã vé điện tử và gửi qua mail | 2 | ✅ SMTP ở C | ✅ | ✅ GTK4 | 6 |
 | 14 | Quản lý vé: xem chi tiết, hủy, đổi, in (hủy/đổi làm sau nếu kịp) | 3 | ⬜ truyền file vé | 🟡 SQL đã có | 🟡 | 8 |
 | 15 | Nhận thông báo: đổi lịch, hủy, trễ chuyến | 3 | ⬜ **push đáng tin ở C** | 🟡 | ⬜ | 7 |
 | — | Giao diện (chung) | 3 | | | 🟡 | xuyên suốt |
@@ -556,9 +556,9 @@ Phần in đậm là chỗ **giao vận thể hiện rõ nhất**; các chức n
 
 ### 7.13. Sinh mã vé điện tử và gửi qua mail (2 điểm)
 - **DB ✅:** PNR 6 ký tự và `ticket_code` đã có.
-- **Go ⬜:** dựng nội dung email (HTML), gửi yêu cầu `MAIL_SEND` cho C, nhận kết quả để ghi `sent_email`.
-- **C ⬜ (chính):** SMTP client qua socket (`HELO`, `MAIL FROM`, `RCPT TO`, `DATA`, đọc mã 2xx/4xx/5xx, thử lại). Làm trước với SMTP cục bộ cổng 1025, sau đó thêm STARTTLS/OpenSSL để gửi thật qua Gmail.
-- **Bridge ⬜:** cần thêm chiều Go → C (xem KIEN-TRUC mục 11).
+- **Go ✅:** dựng thư (HTML + PDF đính kèm), gửi yêu cầu `MAIL_SEND` cho C, ghi kết quả và thử lại qua bảng `EmailOutbox`.
+- **C ✅ (chính):** `netcore/bin/mail_server` — SMTP client qua socket (`EHLO`, `AUTH`, `MAIL FROM`, `RCPT TO`, `DATA`, đọc mã 2xx/4xx/5xx), STARTTLS/TLS bằng OpenSSL; có SMTP server giả để thử trên máy.
+- **Bridge ✅:** `MAIL_SEND` `0x0901` chiều Go → C trên kết nối riêng (BRIDGE-PROTOCOL mục 4.2).
 - **FE:** in/PDF vé ở trình duyệt.
 
 ### 7.14. Quản lý vé đã đặt: xem chi tiết, hủy, đổi, in (3 điểm)

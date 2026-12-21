@@ -27,6 +27,9 @@ const char *fmt_class_name(const char *flight_class);
 /** "adult" -> "Người lớn" ... */
 const char *fmt_passenger_type(const char *type);
 
+/** "Delayed" -> "Bị trễ"; "" nếu chuyến đúng giờ (không cần hiện). */
+const char *fmt_flight_status(const char *status);
+
 /** "Male" -> "Nam" ... */
 const char *fmt_gender(const char *gender);
 

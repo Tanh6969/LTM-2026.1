@@ -76,7 +76,7 @@ func main() {
 		SearchFlights:  flight.NewSearchFlightsUseCase(flightRepo),
 		ListFlights:    flight.NewlistFlightsUseCase(flightRepo),
 		TokenMaker:     tokenMaker,
-		Native:         &handlers.NativeStore{Pool: pool},
+		Native:         &handlers.NativeStore{Pool: pool, MailerAddress: cfg.MailerAddress},
 	}
 
 	// --- Server socket ---
@@ -99,6 +99,7 @@ func main() {
 
 	// Dat ve: day SEAT_MAP_CHANGED toi moi client va dinh ky nha ghe het han giu.
 	deps.Native.Broadcast = srv.Broadcast
+	deps.Native.PushUser = srv.PushToUser
 	go func() {
 		ticker := time.NewTicker(30 * time.Second)
 		defer ticker.Stop()
@@ -114,6 +115,26 @@ func main() {
 		}
 	}()
 	go deps.Native.RunOutboxWorker(ctx)
+	go deps.Native.RunEmailWorker(ctx)
+	if cfg.MailerAddress == "" {
+		log.Println("MAILER_ADDRESS trong: khong gui email ve")
+	}
+
+	// Trang thai chuyen bay (Boarding/Takeoff/Landed) tu doi theo gio, kem thong bao cho khach.
+	go func() {
+		ticker := time.NewTicker(time.Minute)
+		defer ticker.Stop()
+		for {
+			if err := deps.Native.AdvanceFlightStatuses(ctx); err != nil && ctx.Err() == nil {
+				log.Printf("cap nhat trang thai chuyen bay that bai: %v", err)
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
 
 	log.Printf("bridge dang lang nghe tren %s %s (cho netcore ket noi)", cfg.BridgeNetwork, cfg.BridgeAddress)
 	if err := srv.ListenAndServe(ctx); err != nil {

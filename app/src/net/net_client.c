@@ -380,6 +380,15 @@ void net_client_free(NetClient *c) {
     free(c);
 }
 
+/*
+ * Báo cho giao diện biết phiên vừa được nối lại. Trong lúc mất mạng server không push tới
+ * được, nên giao diện phải chủ động tải lại dữ liệu. Dùng chung đường với push vì push
+ * handler đã lo việc chuyển từ worker thread sang GTK main thread.
+ */
+static void notify_resumed(NetClient *c) {
+    if (c->push_handler) c->push_handler(LOCAL_SESSION_RESUMED, "{}", c->push_data);
+}
+
 NetReply net_client_request(NetClient *c, uint16_t type, const char *json) {
     NetReply reply = {0};
     if (!c || !json || strlen(json) > MAX_PAYLOAD) {
@@ -425,6 +434,7 @@ NetReply net_client_request(NetClient *c, uint16_t type, const char *json) {
         g_mutex_lock(&c->session_mu);
         c->must_resume = 0;   /* kết nối này đã được gắn lại phiên */
         g_mutex_unlock(&c->session_mu);
+        notify_resumed(c);
     }
 
     /* ---- Bước 2: gửi request thật và chờ đúng phản hồi ---- */
@@ -479,6 +489,7 @@ void net_client_poll(NetClient *c) {
                 c->must_resume = 0;
                 g_mutex_unlock(&c->session_mu);
             }
+            if (!reply.error && reply.status == 0) notify_resumed(c);
             net_reply_clear(&reply);
         }
         return;

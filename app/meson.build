@@ -40,6 +40,7 @@ sources = files(
   'src/pages/account_page.c',
   'src/pages/flights_page.c',
   'src/pages/tickets_page.c',
+  'src/pages/notify_page.c',
   'src/booking/booking_draft.c',
   'src/booking/booking_flow.c',
   'src/booking/step_flight.c',

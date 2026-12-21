@@ -396,6 +396,9 @@ Go không còn Redis (cache, hàng đợi email), Stripe SDK và code gửi mail
 - Bảng `Payments` đã có (`method`, `status`, `provider_ref`), nên sau này muốn đổi sang cổng thật chỉ cần thay phần gọi cổng.
 
 ### Vé điện tử qua email: C gửi bằng SMTP
+
+> **Đã làm (19/12/2026):** `netcore/src/smtp/` (SMTP + STARTTLS/TLS bằng OpenSSL) và `handlers/email_outbox.go` (dựng thư, hàng đợi). Khác với dự kiến bên dưới: Go mở kết nối riêng tới `mail_server` thay vì thêm chiều Go → C trên kênh của gateway, việc thử lại do Go làm qua bảng `EmailOutbox`, và thư có đính kèm PDF. Cách chạy: [CHAY-HE-THONG.md](CHAY-HE-THONG.md) mục 2.1; khung `MAIL_SEND`: [BRIDGE-PROTOCOL.md](BRIDGE-PROTOCOL.md) mục 4.2.
+
 SMTP là giao thức văn bản chạy trên TCP (`HELO`, `MAIL FROM`, `RCPT TO`, `DATA`...), rất hợp với đề mạng: tự mở socket, gửi lệnh, đọc mã trả lời 2xx/4xx/5xx, xử lý lỗi và gửi lại.
 
 **Chia việc:**

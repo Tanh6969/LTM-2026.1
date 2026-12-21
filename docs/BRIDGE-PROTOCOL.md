@@ -69,7 +69,7 @@ Quy tắc:
 
 ## 4. Loại thông điệp (`type`)
 
-Nhóm mã theo byte cao: `0x00xx` hệ thống, `0x01xx` xác thực, `0x02xx` chuyến bay, `0x03xx` đặt vé/giữ ghế, `0x04xx` thanh toán, `0x05xx` quản lý vé, `0x06xx` thông báo (push), `0x07xx` admin, `0x08xx` giám sát. Hằng số khai báo ở [types.go](../backend/internal/infra/bridge/types.go) (Go) và [protocol.h](../app/src/net/protocol.h) (app); hai file phải khớp nhau.
+Nhóm mã theo byte cao: `0x00xx` hệ thống, `0x01xx` xác thực, `0x02xx` chuyến bay, `0x03xx` đặt vé/giữ ghế, `0x04xx` thanh toán, `0x05xx` quản lý vé, `0x06xx` thông báo (push), `0x07xx` admin, `0x08xx` giám sát, `0x09xx` nội bộ Go → C. Hằng số khai báo ở [types.go](../backend/internal/infra/bridge/types.go) (Go) và [protocol.h](../app/src/net/protocol.h) (app); hai file phải khớp nhau.
 
 **Thêm message mới:** (1) thêm hằng + tên ở `types.go`; (2) thêm `#define` ở `app/src/net/protocol.h`; (3) viết handler trong `backend/internal/infra/bridge/handlers/` và `router.Handle(...)`; (4) cập nhật bảng dưới. C gateway chuyển nguyên `type` nên **không cần sửa** netcore.
 
@@ -94,15 +94,33 @@ Nhóm mã theo byte cao: `0x00xx` hệ thống, `0x01xx` xác thực, `0x02xx` c
 | `0x0302` | `BOOKING_CREATE` | `{flightId,returnFlightId?,class,contact,passengers[]}`; mỗi hành khách có `seatCode` và `returnSeatCode` nếu đặt khứ hồi | Đơn `pending`, ghế hai chiều được giữ 10 phút; một mã vé 13 chữ số cho mỗi hành khách mỗi chiều; trùng ghế → 409 `SEAT_TAKEN:…` |
 | `0x0303` | `BOOKING_RELEASE` | `{pnr,email}` | Nhả ghế của đơn chưa thanh toán |
 | `0x0401` | `PAYMENT_PAY` | `{pnr,email,method,testCard\|wallet}` | Tóm tắt đơn `confirmed`; idempotent; thẻ bị từ chối → 402 |
+| `0x0501` | `BOOKING_LOOKUP` | `{pnr,email}` (không cần đăng nhập) | Tóm tắt đơn; sai cặp PNR/email → 404 `BOOKING_NOT_FOUND` |
 | `0x0502` | `BOOKING_HISTORY` | `{}` (cần đăng nhập) | `{data:[tóm tắt đơn]}` |
-| `0x0503` | `TICKET_RESEND` | `{pnr,email}` | Đơn `confirmed`: xếp hàng tạo lại HTML/PDF QR và SMS mô phỏng; `{pnr,status:"queued"}` |
+| `0x0503` | `TICKET_RESEND` | `{pnr,email}` | Đơn `confirmed`: xếp hàng tạo lại HTML/PDF QR, gửi lại email và SMS mô phỏng; `{pnr,status:"queued",emailEnabled}` |
+| `0x0504` | `BOOKING_CANCEL` | `{pnr,email,preview?}` | `preview:true`: `{pnr,email,totalAmount,cancelFee,refundAmount}`, chưa hủy; không có `preview`: hủy cả đơn, trả tóm tắt đơn có `refund`; idempotent |
 | `0x0601` | `SEAT_MAP_CHANGED` (push) | — | `{event,flightId}` tới mọi client |
+| `0x0602` | `FLIGHT_NOTICE` (push) | — | `{notificationId,pnr,flightId,type,title,message,isRead,createdAt}`, chỉ tới các kết nối của khách có đơn liên quan |
+| `0x0603` | `NOTIFY_LIST` | `{}` (cần đăng nhập) | `{data:[50 thông báo mới nhất],unread}` |
+| `0x0604` | `NOTIFY_MARK_READ` | `{notificationId?}` (cần đăng nhập); bỏ trống = tất cả | `{unread}` |
+| `0x0701` | `ADMIN_FLIGHT_DISRUPT` | `{flightNumber,action:"delay"\|"reschedule"\|"cancel",delayMinutes?,newDeparture?,reason?}` (chỉ admin); `newDeparture` dạng `YYYY-MM-DD HH:MM` giờ Việt Nam | `{flightId,flightNumber,status,departureTime,arrivalTime,notified}` |
 
-Chi tiết payload, mã lỗi và cơ chế chống bán trùng ghế: [LUONG-DAT-VE.md](LUONG-DAT-VE.md). Cần áp dụng migration `000008_ticket_outbox`.
+Chi tiết payload, mã lỗi và cơ chế chống bán trùng ghế: [LUONG-DAT-VE.md](LUONG-DAT-VE.md). Cần áp dụng migration đến `000009_email_outbox`.
 
 `sessionId` là 32 byte ngẫu nhiên mã hóa hex. Hạng ghế: `economy`, `business`, `firstClass`. `flightDate` dùng `YYYY-MM-DD`. Trên giao thức công khai (app ↔ C gateway), frame push dùng kind `5` và trường `type` mang mã push.
 
-### 4.2. Message lưu trữ (giai đoạn 3, không còn đăng ký)
+### 4.2. `MAIL_SEND` (`0x0901`): Go gọi C
+
+Thông điệp duy nhất đi chiều Go → C dạng yêu cầu. Nó dùng **kết nối riêng** tới `netcore/bin/mail_server` (`MAILER_ADDRESS`), không đi qua gateway và không đăng ký trong router, nên client gọi mã này chỉ nhận 501. Định dạng khung 24 byte giữ nguyên.
+
+| | `REQUEST` (Go → C) | `RESPONSE` (C → Go) |
+|---|---|---|
+| `req_id` | `EmailOutbox.email_id` | giữ nguyên |
+| `status` | 0 | 0 = SMTP server đã nhận; 503 = lỗi tạm thời, Go thử lại; 400 = từ chối hẳn |
+| payload | `<email người nhận>\n` + thư MIME hoàn chỉnh, không có dòng `From:` | mô tả lỗi, rỗng nếu thành công |
+
+Payload không phải JSON: thư đã là văn bản MIME, C chỉ cần tách dòng đầu. Thư tối đa 1 MiB như mọi khung.
+
+### 4.3. Message lưu trữ (giai đoạn 3, không còn đăng ký)
 
 Chỉ dùng khi chạy Go **không** có `NativeStore` (hiện không còn cấu hình nào làm vậy). Giữ lại để đối chiếu với `bridge_cli` và test cũ: `AUTH_TOKEN` `0x0104` (đăng nhập lại bằng token PASETO), `FLIGHT_GET` `0x0202`, `FLIGHT_LIST` `0x0203`, `AUTH_REGISTER` không có `phone_number`, `FLIGHT_SEARCH` chỉ có `departureCity/arrivalCity/flightDate`. App GTK4 không gọi các message này.
 
@@ -136,7 +154,10 @@ Payload của phản hồi lỗi luôn là `{"message":"..."}`.
 
 Go gọi `server.PushToUser(userID, type, payload)` (đến mọi `conn_id` đang đăng nhập bằng `userID`, trả về số kết nối đã gửi; `0` = đang offline, thông báo vẫn nằm trong bảng `Notifications`) hoặc `server.Broadcast(type, payload)`. netcore nhận `PUSH`, tra `conn_id` rồi gửi tiếp cho client. Cơ chế có test `TestPushToUserAndBroadcast`.
 
-Push nghiệp vụ đang dùng: `SEAT_MAP_CHANGED` (`0x0601`), `Broadcast` mỗi khi ghế được giữ/nhả/chốt, để màn chọn ghế của mọi app tải lại sơ đồ. App nhận push ở worker thread, chuyển về GTK main thread rồi gọi `app_handle_push()` ([app.c](../app/src/core/app.c)).
+Push nghiệp vụ đang dùng:
+
+- `FLIGHT_NOTICE` (`0x0602`), `PushToUser` khi chuyến của khách bị trễ/đổi giờ/hủy, tự chuyển trạng thái, hoặc khi đơn bị hủy. Thông báo được ghi vào bảng `Notifications` trong cùng transaction rồi mới push. Khách mất mạng không mất tin: khi TCP nối lại và `AUTH_RESUME` xong, app gọi `NOTIFY_LIST`. Chi tiết: [LUONG-DAT-VE.md](LUONG-DAT-VE.md) mục 7.
+- `SEAT_MAP_CHANGED` (`0x0601`), `Broadcast` mỗi khi ghế được giữ/nhả/chốt, để màn chọn ghế của mọi app tải lại sơ đồ. App nhận push ở worker thread, chuyển về GTK main thread rồi gọi `app_handle_push()` ([app.c](../app/src/core/app.c)).
 
 ## 8. Giới hạn và an toàn
 

@@ -88,7 +88,7 @@ func (n *NativeStore) ResendTicket(ctx context.Context, q bookingRefRequest) (ma
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err
 	}
-	return map[string]any{"pnr": q.PNR, "status": "queued"}, nil
+	return map[string]any{"pnr": q.PNR, "status": "queued", "emailEnabled": n.MailerAddress != ""}, nil
 }
 
 type ticketArtifact struct {
@@ -100,6 +100,15 @@ type ticketArtifact struct {
 }
 type ticketLegInfo struct{ ID, Number, From, To, Departure string }
 type ticketItemInfo struct{ Code, Passenger, Seat, Leg string }
+
+// displayTime doi "2026-12-21T06:00:00+07:00" thanh "06:00 21/12/2026" cho nguoi doc ve.
+func displayTime(s string) string {
+	t, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		return s
+	}
+	return t.Format("15:04 02/01/2006")
+}
 
 func ticketData(ctx context.Context, q dbq, bookingID int64) (ticketArtifact, error) {
 	summary, err := loadBookingSummary(ctx, q, bookingID)
@@ -116,7 +125,7 @@ func ticketData(ctx context.Context, q dbq, bookingID int64) (ticketArtifact, er
 	}
 	for _, f := range legs {
 		data.Legs = append(data.Legs, ticketLegInfo{ID: f["flightId"].(string), Number: f["flightNumber"].(string),
-			From: f["departureCityName"].(string), To: f["arrivalCityName"].(string), Departure: f["departureTime"].(string)})
+			From: f["departureCityName"].(string), To: f["arrivalCityName"].(string), Departure: displayTime(f["departureTime"].(string))})
 	}
 	for _, t := range summary["tickets"].([]map[string]any) {
 		if t["status"] != "Active" {
@@ -137,7 +146,7 @@ func ticketData(ctx context.Context, q dbq, bookingID int64) (ticketArtifact, er
 	return data, nil
 }
 
-var ticketTemplate = template.Must(template.New("ticket").Parse(`<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>Vé {{.PNR}}</title></head><body><h1>Vé điện tử - {{.PNR}}</h1><p>Liên hệ: {{.Contact}} ({{.ContactEmail}})</p><h2>Hành trình</h2><ul>{{range .Legs}}<li>{{.Number}}: {{.From}} - {{.To}}, {{.Departure}}</li>{{end}}</ul><h2>Hành khách và mã vé</h2><table border="1"><tr><th>Hành khách</th><th>Chuyến</th><th>Mã vé</th><th>Ghế</th></tr>{{range .Tickets}}<tr><td>{{.Passenger}}</td><td>{{.Leg}}</td><td>{{.Code}}</td><td>{{.Seat}}</td></tr>{{end}}</table><p>Mã QR cho từng vé nằm trong PDF lưu trên server.</p></body></html>`))
+var ticketTemplate = template.Must(template.New("ticket").Parse(`<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>Vé {{.PNR}}</title></head><body><h1>Vé điện tử - {{.PNR}}</h1><p>Liên hệ: {{.Contact}} ({{.ContactEmail}})</p><h2>Hành trình</h2><ul>{{range .Legs}}<li>{{.Number}}: {{.From}} - {{.To}}, {{.Departure}}</li>{{end}}</ul><h2>Hành khách và mã vé</h2><table border="1"><tr><th>Hành khách</th><th>Chuyến</th><th>Mã vé</th><th>Ghế</th></tr>{{range .Tickets}}<tr><td>{{.Passenger}}</td><td>{{.Leg}}</td><td>{{.Code}}</td><td>{{.Seat}}</td></tr>{{end}}</table><p>Mã QR cho từng vé nằm trong file PDF đính kèm.</p></body></html>`))
 
 func renderTicketHTML(data ticketArtifact) (string, error) {
 	var b bytes.Buffer
@@ -239,6 +248,9 @@ func (n *NativeStore) ProcessTicketOutbox(ctx context.Context) (bool, error) {
 	if jobErr == nil {
 		_, err = tx.Exec(ctx, `UPDATE TicketOutbox SET status='done',attempts=attempts+1,html_content=$2,pdf_path=$3,
 			last_error=NULL,completed_at=now() WHERE outbox_id=$1`, id, html, path)
+		if err == nil {
+			err = n.enqueueTicketEmail(ctx, tx, id)
+		}
 	} else {
 		_, err = tx.Exec(ctx, `UPDATE TicketOutbox SET status=CASE WHEN attempts+1>=3 THEN 'failed' ELSE 'pending' END,
 			attempts=attempts+1,next_attempt_at=now()+interval '5 seconds',last_error=$2 WHERE outbox_id=$1`, id, jobErr.Error())

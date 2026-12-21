@@ -72,6 +72,15 @@ const char *fmt_passenger_type(const char *t) {
     return "Người lớn";
 }
 
+const char *fmt_flight_status(const char *s) {
+    if (g_strcmp0(s, "Delayed") == 0) return "Bị trễ";
+    if (g_strcmp0(s, "Cancelled") == 0) return "Chuyến bị hủy";
+    if (g_strcmp0(s, "Boarding") == 0) return "Đang lên máy bay";
+    if (g_strcmp0(s, "Takeoff") == 0 || g_strcmp0(s, "Landing") == 0) return "Đang bay";
+    if (g_strcmp0(s, "Landed") == 0) return "Đã hạ cánh";
+    return "";
+}
+
 const char *fmt_gender(const char *g) {
     if (g_strcmp0(g, "Male") == 0) return "Nam";
     if (g_strcmp0(g, "Female") == 0) return "Nữ";
@@ -106,6 +115,17 @@ static const struct { const char *code; const char *text; } ERRORS[] = {
     {"BOOKING_NOT_FOUND", "Không tìm thấy đơn đặt chỗ."},
     {"BOOKING_EXPIRED", "Đã hết thời gian giữ ghế. Vui lòng chọn lại ghế để đặt tiếp."},
     {"BOOKING_CONFIRMED", "Đơn này đã được thanh toán."},
+    {"INVALID_BOOKING_REF", "Mã đặt chỗ gồm 6 ký tự và email liên hệ phải đúng định dạng."},
+    {"BOOKING_NOT_CONFIRMED", "Đơn này chưa thanh toán, đã hết hạn hoặc đã hủy."},
+    {"TICKET_RESEND_TOO_SOON", "Vé vừa được gửi lại. Vui lòng chờ 1 phút rồi thử lại."},
+    {"FLIGHT_DEPARTED", "Chuyến bay đã khởi hành nên không thực hiện được."},
+    /* quản trị chuyến bay */
+    {"FORBIDDEN", "Chỉ tài khoản quản trị được dùng chức năng này."},
+    {"admin privileges required", "Chỉ tài khoản quản trị được dùng chức năng này."},
+    {"FLIGHT_ALREADY_CANCELLED", "Chuyến bay này đã bị hủy trước đó."},
+    {"INVALID_DELAY", "Số phút trễ phải từ 1 đến 1440."},
+    {"INVALID_NEW_DEPARTURE", "Giờ khởi hành mới phải theo dạng YYYY-MM-DD HH:MM, ở tương lai và khác giờ hiện tại."},
+    {"INVALID_REASON", "Lý do dài quá 300 ký tự."},
     /* thanh toán */
     {"INVALID_CARD", "Số thẻ thử nghiệm không hợp lệ."},
     {"INVALID_WALLET", "Ví điện tử không được hỗ trợ."},

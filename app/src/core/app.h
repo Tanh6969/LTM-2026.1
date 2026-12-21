@@ -26,12 +26,14 @@
 #define PAGE_BOOKING  "booking"
 #define PAGE_TICKETS  "tickets"
 #define PAGE_ACCOUNT  "account"
+#define PAGE_NOTIFY   "notify"
 
 typedef struct App {
     /* ---- Cửa sổ và điều hướng ---- */
     GtkWidget *window;
     GtkWidget *stack;   /**< GtkStack chứa các trang */
     GtkWidget *nav;     /**< hàng nút menu trên header */
+    GtkWidget *nav_notify; /**< nút "Thông báo (n)" trong nav */
     GtkWidget *status;  /**< nhãn thanh trạng thái dưới cùng */
 
     /* ---- Header tài khoản ---- */
@@ -45,6 +47,7 @@ typedef struct App {
     /* ---- Phiên đăng nhập ---- */
     char     *session_id; /**< 64 ký tự hex, lưu trong thư mục cấu hình người dùng */
     gboolean  logged_in;
+    gboolean  is_admin;   /**< chỉ để ẩn/hiện giao diện; quyền thật do server kiểm tra */
 
     /* ---- Form tìm chuyến ở trang chủ (luồng đặt vé đọc số khách và hạng ghế) ---- */
     GtkWidget *from, *to, *date, *return_date;

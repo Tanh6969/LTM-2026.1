@@ -5,3 +5,6 @@
 netcore/bin/
 netcore/logs/
 /tickets/
+netcore/mail.env
+netcore/mails/
+__pycache__/

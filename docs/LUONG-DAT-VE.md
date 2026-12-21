@@ -132,7 +132,31 @@ Kịch bản demo tranh ghế: mở hai app, cùng chọn một chuyến và cù
 - [x] Tải vé điện tử về máy dạng PDF, ở bước Hoàn tất và trang Vé của tôi (01/12/2026).
 - [x] Ghim hàng nút "Tiếp tục" ở đáy mỗi bước đặt vé, nút bị khóa vẫn nhìn thấy (01/12/2026).
 - [x] Đặt vé khứ hồi; chọn ghế cho từng chặng (17/12/2026).
-- [ ] Tra cứu đơn bằng PNR + email khi chưa đăng nhập (server đã kiểm tra theo cặp này, còn thiếu message `BOOKING_LOOKUP` và màn hình). Tab "Quản lý đặt vé" ở trang chủ đang tắt chờ phần này.
+- [x] Gửi vé (HTML + PDF có QR) tới email liên hệ sau khi thanh toán, qua SMTP client viết bằng C; cách bật: [CHAY-HE-THONG.md](CHAY-HE-THONG.md) mục 2.1 (19/12/2026).
+- [x] Tra cứu đơn bằng PNR + email khi chưa đăng nhập; tab "Quản lý đặt vé" ở trang chủ mở trang này (19/12/2026).
 - [ ] Làm thủ tục trực tuyến (check-in). Tab "Làm thủ tục" ở trang chủ đang tắt chờ phần này.
-- [ ] Hủy/đổi vé đã thanh toán, gửi email vé điện tử (phần của Hiếu dùng dữ liệu `Tickets.ticket_code`, `Bookings.pnr`).
-- [ ] Push thông báo thay đổi chuyến bay; bảng `Notifications` đã nhận bản ghi `BOOKING_CONFIRMED` khi thành viên thanh toán.
+- [x] Hủy đơn đã thanh toán, hoàn tiền mô phỏng (19/12/2026).
+- [x] Thông báo thay đổi chuyến bay, trạng thái chuyến tự đổi theo giờ (19/12/2026).
+- [ ] Đổi vé; hủy riêng từng hành khách hoặc từng chặng (hiện hủy cả đơn).
+
+## 7. Quản lý đơn và thông báo chuyến bay
+
+Mã nguồn Go: `handlers/booking_manage.go` (tra cứu, hủy), `handlers/flight_notice.go` (thông báo, sự cố, trạng thái). App: `pages/tickets_page.c`, `pages/notify_page.c`. Payload ở [BRIDGE-PROTOCOL.md](BRIDGE-PROTOCOL.md) mục 4.1.
+
+**Hủy đơn.** App gửi `BOOKING_CANCEL` với `preview:true` để lấy số tiền, hiện hộp xác nhận, người dùng đồng ý mới gửi lần hai. Quy tắc:
+
+- Phí mỗi vé là `FlightFares.cancel_fee` (con số khách thấy ở bước 1), không vượt quá giá vé. Chuyến do hãng hủy thì phí bằng 0.
+- Có chặng đã khởi hành → 409 `FLIGHT_DEPARTED`. Đơn chưa thanh toán → 409 `BOOKING_NOT_CONFIRMED`.
+- Ghế được bán lại ngay. Bảng `Payments` thêm một dòng `refunded`; dòng `succeeded` cũ giữ nguyên để đối soát. Gửi lại yêu cầu hủy không hoàn tiền lần hai.
+
+**Báo sự cố.** Đăng nhập tài khoản admin, mở trang **Thông báo**, dùng form "báo sự cố chuyến bay". Server đổi giờ/trạng thái chuyến, ghi `FlightStatusHistory`, tạo `Notifications` cho mọi đơn đã thanh toán và xếp SMS mô phỏng (gồm cả khách vãng lai), tất cả trong một transaction, rồi mới push. Chuyến bị hủy trong lúc khách đang giữ ghế thì `PAYMENT_PAY` trả `FLIGHT_CLOSED`, không thu tiền.
+
+**Trạng thái tự động.** Mỗi phút server chuyển chuyến sang `Boarding` (trước giờ bay 40 phút), `Takeoff`, `Landed`. Sự kiện cất/hạ cánh đã qua hơn 10 phút (server vừa bật lại) chỉ cập nhật trạng thái, không gửi thông báo.
+
+**Kịch bản demo:** mở hai app, một app đăng nhập khách có vé (số hiệu chuyến nằm trên thẻ vé), một app đăng nhập admin.
+
+1. Admin báo trễ 60 phút: app của khách hiện thẻ nổi ngay, menu đổi thành "Thông báo (1)".
+2. Tắt C gateway (Ctrl+C). App của khách mất kết nối. Bật lại gateway, admin báo sự cố tiếp: khách tự nối lại trong khoảng 5 giây và thấy đủ tin.
+3. Muốn thấy rõ tin bị lỡ vẫn về: chạy gateway thứ hai (`./bin/bridge_gateway 9001 127.0.0.1 9100`) cho app admin (`LTM_SERVER_PORT=9001`), tắt gateway 9000, admin báo sự cố, rồi bật lại gateway 9000.
+
+Test tích hợp: `flight_notice_test.go`, chạy cùng lệnh `LTM_TEST_DB_SOURCE=…` ở mục 5 nhưng bỏ `-run Booking`.

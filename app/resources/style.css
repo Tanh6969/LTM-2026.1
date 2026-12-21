@@ -939,3 +939,13 @@ button label { color: inherit; }
     opacity: 1;
 }
 .primary-button:disabled label { color: white; }
+
+/* ---- Thông báo chuyến bay (pages/notify_page.c) ---- */
+.notice-unread { border-left: 4px solid #e8604c; }
+.toast, .toast:hover {
+    background-color: white; background-image: none;
+    border: 1px solid #fcd9d1; border-left: 4px solid #e8604c; border-radius: 12px;
+    box-shadow: 0 12px 28px rgba(15, 23, 42, 0.18); padding: 14px 18px;
+}
+.toast-title { color: #1f2937; font-size: 15px; font-weight: 800; }
+.toast-message { color: #475569; font-size: 14px; font-weight: 400; }

@@ -473,6 +473,10 @@ func (n *NativeStore) Pay(ctx context.Context, q paymentRequest) (map[string]any
 	}
 	defer tx.Rollback(ctx)
 
+	flightCancelled, err := lockBookingFlights(ctx, tx, q.PNR)
+	if err != nil {
+		return nil, err
+	}
 	id, flightID, status, expired, err := lockBooking(ctx, tx, q.PNR, q.Email)
 	if err != nil {
 		return nil, err
@@ -498,6 +502,10 @@ func (n *NativeStore) Pay(ctx context.Context, q paymentRequest) (map[string]any
 		}
 		n.seatMapChanged(flights...)
 		return nil, conflict("BOOKING_EXPIRED")
+	}
+
+	if flightCancelled {
+		return nil, conflict("FLIGHT_CLOSED") // admin huy chuyen trong luc khach dang giu ghe
 	}
 
 	var amount int64
@@ -638,6 +646,18 @@ func loadBookingSummary(ctx context.Context, q dbq, bookingID int64) (map[string
 	if err == nil {
 		out["payment"] = map[string]string{"method": method, "provider": provider,
 			"reference": ref, "paidAt": paidAt.Format(time.RFC3339)}
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return nil, err
+	}
+
+	var refunded int64
+	err = q.QueryRow(ctx, `
+		SELECT amount, coalesce(provider_ref, ''), created_at FROM Payments
+		WHERE booking_id = $1 AND status = 'refunded' ORDER BY payment_id DESC LIMIT 1`, bookingID).
+		Scan(&refunded, &ref, &paidAt)
+	if err == nil {
+		out["refund"] = map[string]any{"amount": refunded, "fee": total - refunded,
+			"reference": ref, "refundedAt": paidAt.Format(time.RFC3339)}
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return nil, err
 	}

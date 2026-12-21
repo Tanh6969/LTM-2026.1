@@ -118,6 +118,17 @@ static void booking_status(const char *status, const char **text, const char **c
     else { *text = "Đã hủy"; *css = "chip-muted"; }
 }
 
+/* Dòng cảnh báo khi chuyến không còn đúng lịch (trễ, hủy, đang bay...). */
+static void append_flight_status(GtkWidget *card, JsonObject *flight) {
+    const char *text = fmt_flight_status(json_str(flight, "status"));
+    if (!*text) return;
+    char *line = g_strdup_printf("%s: %s", json_str(flight, "flightNumber"), text);
+    GtkWidget *chip = ui_label(line, "chip-warning");
+    gtk_widget_set_halign(chip, GTK_ALIGN_START);
+    gtk_box_append(GTK_BOX(card), chip);
+    g_free(line);
+}
+
 GtkWidget *ticket_view_booking(JsonObject *booking) {
     JsonObject *f = json_obj(booking, "flight");
     const char *status = json_str(booking, "status");
@@ -142,6 +153,7 @@ GtkWidget *ticket_view_booking(JsonObject *booking) {
                                  day, dep, json_str(f, "airline"), json_str(f, "flightNumber"));
     gtk_box_append(GTK_BOX(card), ui_label(line, "flight-route"));
     g_free(line); g_free(dep); g_free(day);
+    append_flight_status(card, f);
 
     JsonObject *back = json_obj(booking, "returnFlight");
     if (back) {
@@ -149,6 +161,7 @@ GtkWidget *ticket_view_booking(JsonObject *booking) {
                                          json_str(back, "arrivalCity"), json_str(back, "flightNumber"));
         gtk_box_append(GTK_BOX(card), ui_label(back_line, "flight-route"));
         g_free(back_line);
+        append_flight_status(card, back);
     }
 
     JsonArray *tickets = json_arr(booking, "tickets");
@@ -165,6 +178,15 @@ GtkWidget *ticket_view_booking(JsonObject *booking) {
         }
         gtk_box_append(GTK_BOX(card), ui_label(names->str, "muted"));
         g_string_free(names, TRUE);
+    }
+
+    JsonObject *refund = json_obj(booking, "refund");
+    if (refund) {
+        char *amount = fmt_money(json_int(refund, "amount"));
+        char *fee = fmt_money(json_int(refund, "fee"));
+        char *text_refund = g_strdup_printf("Đã hoàn %s (phí hủy %s, hoàn tiền mô phỏng).", amount, fee);
+        gtk_box_append(GTK_BOX(card), ui_label(text_refund, "form-success"));
+        g_free(text_refund); g_free(fee); g_free(amount);
     }
     return card;
 }

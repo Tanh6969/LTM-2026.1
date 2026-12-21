@@ -2,7 +2,7 @@
 
 Ứng dụng desktop C gọi C gateway ở cổng `9000` bằng protocol công khai 32 byte. Mọi dữ liệu (sân bay, chuyến bay, sơ đồ ghế, đơn, thanh toán) lấy từ server thật; client không tự sinh dữ liệu.
 
-Chức năng hiện có: đăng ký/đăng nhập/nối lại phiên, tìm kiếm + lọc + so sánh chuyến, **đặt vé 5 bước** (chuyến bay → hành khách → chọn ghế → thanh toán mô phỏng → hoàn tất), **Vé của tôi**, hồ sơ cá nhân. Luồng đặt vé mô tả ở [docs/LUONG-DAT-VE.md](../docs/LUONG-DAT-VE.md).
+Chức năng hiện có: đăng ký/đăng nhập/nối lại phiên, tìm kiếm + lọc + so sánh chuyến, **đặt vé 5 bước** (chuyến bay → hành khách → chọn ghế → thanh toán mô phỏng → hoàn tất), **Vé của tôi** (tra cứu PNR, hủy đơn), **Thông báo** chuyến bay (admin báo sự cố tại đây), hồ sơ cá nhân. Luồng đặt vé mô tả ở [docs/LUONG-DAT-VE.md](../docs/LUONG-DAT-VE.md).
 
 ## Build trên Windows
 
@@ -50,12 +50,12 @@ src/
   util/format.h/.c        Định dạng tiền/giờ, dịch mã lỗi server sang tiếng Việt
   ui/widgets.h/.c         Widget dùng chung (nhãn, nút, ô nhập, thẻ...)
   pages/                  [Đức Hiếu] trang chủ + form tìm kiếm, đăng nhập/đăng ký, kết quả tìm
-                          kiếm + so sánh, tài khoản, nền video/ảnh; [Tuấn Anh] vé của tôi
+                          kiếm + so sánh, tài khoản, nền video/ảnh; [Tuấn Anh] vé của tôi, thông báo
   booking/                [Tuấn Anh] luồng đặt vé: booking_flow (khung), booking_draft (dữ liệu),
                           step_flight, step_passengers, step_seats, step_payment, step_done, ticket_view
 resources/                Ảnh, CSS (style.css), GResource
 ```
 
-Luồng một request: trang gọi `net_request(app, MSG_..., json, callback)` → worker thread gửi frame và chờ đúng `req_id` → kết quả được đưa về GTK main thread bằng `g_main_context_invoke` → `callback(app, reply)` cập nhật giao diện. Push từ server (ví dụ `SEAT_MAP_CHANGED`) đi qua `app_handle_push()`.
+Luồng một request: trang gọi `net_request(app, MSG_..., json, callback)` → worker thread gửi frame và chờ đúng `req_id` → kết quả được đưa về GTK main thread bằng `g_main_context_invoke` → `callback(app, reply)` cập nhật giao diện. Push từ server (`SEAT_MAP_CHANGED`, `FLIGHT_NOTICE`) đi qua `app_handle_push()`.
 
 Client lưu `session_id` vào thư mục cấu hình người dùng (`ltm-flight/session`), tự gửi `AUTH_RESUME` khi mở app và sau khi TCP nối lại. Đăng xuất xóa phiên trong DB và file cục bộ.

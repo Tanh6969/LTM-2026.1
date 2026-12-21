@@ -72,7 +72,7 @@ Trang không gọi `send`/`recv` trực tiếp: trang gọi `net_request(app, MS
 
 1. **Đóng băng contract** từ code hiện tại: client C ↔ server C là header 32 byte trong `echo_transport.h`; C ↔ Go là header 24 byte trong `bridge.h`. Ghi bảng message ID, JSON request/response, status, quyền truy cập và `req_id` trong một tài liệu duy nhất. Không dựa vào sơ đồ cũ ghi header client 24 byte.
 2. **Xử lý TCP đúng:** `send`/`recv` có thể trả một phần. Đọc đủ header, kiểm tra magic/version/length, đọc đủ payload rồi kiểm CRC. Không giả định một lần `recv` bằng một message. Thử lại request tạo đơn/thanh toán chỉ sau khi có chống trùng theo `req_id` ở server/DB.
-3. **Go hiện có (30/11/2026):** health; đăng ký/đăng nhập/đăng xuất/nối lại phiên/hồ sơ/đổi mật khẩu; sân bay, tìm kiếm, so sánh chuyến; sơ đồ ghế, giữ ghế + tạo đơn, nhả ghế, thanh toán mô phỏng, lịch sử đơn. Còn thiếu: tra cứu đơn bằng PNR, hủy/đổi vé, thông báo thay đổi chuyến, admin. Bảng đầy đủ: [BRIDGE-PROTOCOL.md](BRIDGE-PROTOCOL.md) mục 4.
+3. **Go hiện có (30/11/2026):** health; đăng ký/đăng nhập/đăng xuất/nối lại phiên/hồ sơ/đổi mật khẩu; sân bay, tìm kiếm, so sánh chuyến; sơ đồ ghế, giữ ghế + tạo đơn, nhả ghế, thanh toán mô phỏng, lịch sử đơn. Bổ sung 19/12/2026: tra cứu đơn bằng PNR, hủy đơn, thông báo thay đổi chuyến, admin báo sự cố. Còn thiếu: check-in, đổi vé, admin quản lý/thống kê/giám sát. Bảng đầy đủ: [BRIDGE-PROTOCOL.md](BRIDGE-PROTOCOL.md) mục 4.
 4. **Phiên đăng nhập:** đã chốt session DB + `AUTH_RESUME` theo bảng nhóm (migration `000005`); PASETO + `AUTH_TOKEN` cũ không còn dùng.
 5. **Push:** gateway chuyển tiếp frame PUSH; worker của app nhận cả response theo `req_id` lẫn push lúc rảnh và chuyển về GTK main thread. Push nghiệp vụ đầu tiên là `SEAT_MAP_CHANGED`.
 
@@ -84,7 +84,7 @@ Trang không gọi `send`/`recv` trực tiếp: trang gọi `net_request(app, MS
 | 1 — App rỗng và mạng | `GtkApplication`, cửa sổ chính, Winsock worker, health | Mở app Windows, bấm kiểm tra kết nối, nhận health qua C → C → Go | Xong |
 | 2 — Tài khoản và chuyến | GTK đăng ký/login, form tìm kiếm/danh sách/chi tiết; Go handler hiện có và chỉnh payload | Dữ liệu thật từ PostgreSQL; UI không đứng khi mất mạng | Xong |
 | 3 — Đặt chỗ lõi | Chọn hạng/ghế, thông tin liên hệ/hành khách, giữ ghế, booking, payment giả lập | Hai client tranh một ghế chỉ một thành công; đơn có trạng thái đúng | Xong ([LUONG-DAT-VE.md](LUONG-DAT-VE.md)); test tích hợp DB cần chạy trên máy có DB |
-| 4 — Vé và thông báo | Tra cứu/vé của tôi, hủy phạm vi tối thiểu, push thay đổi chuyến | Có thể nhận thông báo khi online; vé hiển thị dữ liệu thật | Một phần: có Vé của tôi và tải vé PDF ([LUONG-DAT-VE.md](LUONG-DAT-VE.md) mục 6); chưa có tra cứu PNR, check-in, hủy vé, push thay đổi chuyến |
+| 4 — Vé và thông báo | Tra cứu/vé của tôi, hủy phạm vi tối thiểu, push thay đổi chuyến | Có thể nhận thông báo khi online; vé hiển thị dữ liệu thật | Xong phần chính (19/12): Vé của tôi, tải PDF, tra cứu PNR, hủy đơn, push thay đổi chuyến ([LUONG-DAT-VE.md](LUONG-DAT-VE.md) mục 7); chưa có check-in, đổi vé |
 | 5 — Hoàn thiện | Log, giới hạn tải, reconnect, quyền admin nếu còn phạm vi, đóng gói | Chạy nhiều client, lỗi rõ, `.exe` chạy trên máy sạch cùng GTK runtime | Chưa |
 
 **Phạm vi MVP nên là:** đăng ký/đăng nhập → tìm chuyến → giữ ghế → đặt chỗ → thanh toán giả lập → xác nhận/vé cơ bản. Ghi chú của GV trong bảng nhóm nói thanh toán giả lập và yêu cầu cân nhắc độ phức tạp của đổi/in vé; PDF/QR, đổi vé, admin dashboard nên xếp sau MVP. Không thu thập số thẻ thật/CVV cho thanh toán mô phỏng.

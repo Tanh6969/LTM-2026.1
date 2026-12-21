@@ -4,7 +4,8 @@ import "fmt"
 
 // MsgType la ma loai thong diep nghiep vu (u16). Dang nhom theo byte cao:
 // 0x01xx xac thuc, 0x02xx chuyen bay, 0x03xx dat ve, 0x04xx thanh toan, 0x05xx quan ly ve,
-// 0x06xx thong bao, 0x07xx admin, 0x08xx giam sat. Bang day du trong docs/BRIDGE-PROTOCOL.md.
+// 0x06xx thong bao, 0x07xx admin, 0x08xx giam sat,
+// 0x09xx noi bo Go -> C (client khong goi duoc). Bang day du trong docs/BRIDGE-PROTOCOL.md.
 type MsgType uint16
 
 const (
@@ -37,11 +38,24 @@ const (
 	MsgPaymentPay MsgType = 0x0401
 
 	// Quan ly ve
+	MsgBookingLookup  MsgType = 0x0501 // tra cuu bang PNR + email
 	MsgBookingHistory MsgType = 0x0502
 	MsgTicketResend   MsgType = 0x0503
+	MsgBookingCancel  MsgType = 0x0504 // huy don da thanh toan, hoan tien mo phong
 
 	// Push (server -> client, khong co req_id)
 	MsgSeatMapChanged MsgType = 0x0601
+	MsgFlightNotice   MsgType = 0x0602 // thong bao chuyen bay, chi gui toi nguoi lien quan
+
+	// Hop thong bao (request thuong, can dang nhap)
+	MsgNotifyList     MsgType = 0x0603
+	MsgNotifyMarkRead MsgType = 0x0604
+
+	// Quan tri
+	MsgAdminFlightDisrupt MsgType = 0x0701 // bao tre / huy / doi gio bay
+
+	// Noi bo: Go gui cho netcore/bin/mail_server. Khong dang ky trong router nen client goi se nhan 501.
+	MsgMailSend MsgType = 0x0901
 )
 
 var msgNames = map[MsgType]string{
@@ -66,6 +80,14 @@ var msgNames = map[MsgType]string{
 	MsgBookingHistory: "BOOKING_HISTORY",
 	MsgTicketResend:   "TICKET_RESEND",
 	MsgSeatMapChanged: "SEAT_MAP_CHANGED",
+	MsgBookingLookup:  "BOOKING_LOOKUP",
+	MsgBookingCancel:  "BOOKING_CANCEL",
+	MsgFlightNotice:   "FLIGHT_NOTICE",
+	MsgNotifyList:     "NOTIFY_LIST",
+	MsgNotifyMarkRead: "NOTIFY_MARK_READ",
+
+	MsgAdminFlightDisrupt: "ADMIN_FLIGHT_DISRUPT",
+	MsgMailSend:           "MAIL_SEND",
 }
 
 // String tra ten de doc cho log; loai chua biet in dang 0xNNNN.

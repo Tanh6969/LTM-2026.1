@@ -34,6 +34,7 @@ static void apply_login(App *app, const NetReply *reply) {
     }
     const char *session = json_str(obj, "sessionId");
     if (*session) app_save_session(app, session);
+    app->is_admin = g_strcmp0(json_str(user, "role"), "admin") == 0;
     app_set_logged_in(app, TRUE, json_str(user, "name"));
     if (parser) g_object_unref(parser);
 }

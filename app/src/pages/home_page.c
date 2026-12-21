@@ -14,6 +14,7 @@
 #include "net/request.h"
 #include "pages/flights_page.h"
 #include "pages/hero_media.h"
+#include "pages/tickets_page.h"
 #include "ui/widgets.h"
 #include "util/json_util.h"
 
@@ -433,8 +434,9 @@ static void on_show_suggestions(GtkButton *button, gpointer data) {
 /* Dựng giao diện                                                             */
 /* ========================================================================= */
 
-/* Một tab của thẻ tìm kiếm (giống TabsTrigger của bản web). */
-static GtkWidget *search_tab(const char *icon, const char *text, gboolean active) {
+/* Một tab của thẻ tìm kiếm (giống TabsTrigger của bản web).
+ * @p on_click NULL với tab không phải "Mua vé" = chức năng chưa có, tab bị khóa. */
+static GtkWidget *search_tab(App *app, const char *icon, const char *text, gboolean active, GCallback on_click) {
     GtkWidget *tab = gtk_button_new();
     gtk_widget_add_css_class(tab, "search-tab");
     if (active) gtk_widget_add_css_class(tab, "is-active");
@@ -442,7 +444,8 @@ static GtkWidget *search_tab(const char *icon, const char *text, gboolean active
     GtkWidget *content = ui_icon_text(icon, active, text, "search-tab-label");
     gtk_widget_set_halign(content, GTK_ALIGN_CENTER);
     gtk_button_set_child(GTK_BUTTON(tab), content);
-    if (!active) {
+    if (on_click) g_signal_connect(tab, "clicked", on_click, app);
+    else if (!active) {
         gtk_widget_set_sensitive(tab, FALSE);
         gtk_widget_set_tooltip_text(tab, "Chức năng đang phát triển.");
     }
@@ -470,12 +473,12 @@ static GtkWidget *search_card(App *app) {
     gtk_widget_add_css_class(card, "search-card");
     gtk_widget_set_margin_top(card, 22);
 
-    /* Tab: chỉ "Mua vé" hoạt động; hai tab còn lại chờ handler server. */
+    /* "Quản lý đặt vé" mở trang tra cứu; "Làm thủ tục" chờ handler server. */
     GtkWidget *tabs = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     gtk_widget_add_css_class(tabs, "search-tabs");
-    gtk_box_append(GTK_BOX(tabs), search_tab("plane", "MUA VÉ", TRUE));
-    gtk_box_append(GTK_BOX(tabs), search_tab("ticket", "QUẢN LÝ ĐẶT VÉ", FALSE));
-    gtk_box_append(GTK_BOX(tabs), search_tab("user-check", "LÀM THỦ TỤC", FALSE));
+    gtk_box_append(GTK_BOX(tabs), search_tab(app, "plane", "MUA VÉ", TRUE, NULL));
+    gtk_box_append(GTK_BOX(tabs), search_tab(app, "ticket", "QUẢN LÝ ĐẶT VÉ", FALSE, G_CALLBACK(tickets_page_open)));
+    gtk_box_append(GTK_BOX(tabs), search_tab(app, "user-check", "LÀM THỦ TỤC", FALSE, NULL));
     gtk_box_append(GTK_BOX(card), tabs);
 
     /* Hàng chính: Từ ⇄ Đến | Ngày đi | TÌM CHUYẾN (giống lưới 5 cột của web) */

@@ -19,6 +19,9 @@ type Config struct {
 	BridgeNetwork string `mapstructure:"BRIDGE_NETWORK"` // "tcp" hoac "unix"
 	BridgeAddress string `mapstructure:"BRIDGE_ADDRESS"` // vd ":9100" hoac "/tmp/ltm-bridge.sock"
 	BridgeLogPath string `mapstructure:"BRIDGE_LOG_PATH"`
+
+	// Dia chi cua netcore/bin/mail_server, vd "127.0.0.1:9200". Rong = khong gui email.
+	MailerAddress string `mapstructure:"MAILER_ADDRESS"`
 }
 
 // LoadConfig reads configuration from file or environment variables.
@@ -31,7 +34,7 @@ func LoadConfig(path string) (config Config, err error) {
 	// Phai khai bao tung khoa thi viper moi doc duoc gia tri tu bien moi truong khi khong co file .env.
 	for _, key := range []string{
 		"DB_SOURCE", "TOKEN_SYMMETRIC_KEY", "ACCESS_TOKEN_DURATION", "APP_ENV",
-		"BRIDGE_NETWORK", "BRIDGE_ADDRESS", "BRIDGE_LOG_PATH",
+		"BRIDGE_NETWORK", "BRIDGE_ADDRESS", "BRIDGE_LOG_PATH", "MAILER_ADDRESS",
 	} {
 		_ = viper.BindEnv(key)
 	}

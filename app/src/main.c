@@ -22,6 +22,7 @@
 #include "pages/flights_page.h"
 #include "pages/hero_media.h"
 #include "pages/home_page.h"
+#include "pages/notify_page.h"
 #include "pages/tickets_page.h"
 #include "ui/widgets.h"
 #include "util/format.h"
@@ -40,10 +41,11 @@ static void on_nav_page(GtkButton *button, gpointer app) {
 }
 
 /* Nút menu: @p page dùng để tô sáng mục đang mở; @p callback NULL = chỉ chuyển trang. */
-static void add_nav(App *app, const char *text, const char *page, GCallback callback) {
+static GtkWidget *add_nav(App *app, const char *text, const char *page, GCallback callback) {
     GtkWidget *button = ui_button(text, "nav-link", callback ? callback : G_CALLBACK(on_nav_page), app);
     g_object_set_data(G_OBJECT(button), "page", (gpointer)page);
     gtk_box_append(GTK_BOX(app->nav), button);
+    return button;
 }
 
 static void on_header_search(GtkButton *button, gpointer app) {
@@ -61,13 +63,14 @@ static GtkWidget *build_header(App *app) {
     gtk_widget_set_valign(logo, GTK_ALIGN_CENTER);
     gtk_box_append(GTK_BOX(header), logo);
 
-    app->nav = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 20);
+    app->nav = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
     gtk_widget_set_hexpand(app->nav, TRUE);
     gtk_widget_set_halign(app->nav, GTK_ALIGN_CENTER);
     gtk_widget_set_valign(app->nav, GTK_ALIGN_CENTER);
     add_nav(app, "Trang chủ", PAGE_HOME, NULL);
     add_nav(app, "Chuyến bay", PAGE_FLIGHTS, NULL);
     add_nav(app, "Vé của tôi", PAGE_TICKETS, G_CALLBACK(tickets_page_open));
+    app->nav_notify = add_nav(app, "Thông báo", PAGE_NOTIFY, G_CALLBACK(notify_page_open));
     add_nav(app, "Tài khoản", PAGE_ACCOUNT, G_CALLBACK(account_page_open));
     gtk_box_append(GTK_BOX(header), app->nav);
 
@@ -86,6 +89,11 @@ static GtkWidget *build_header(App *app) {
     g_object_set_data(G_OBJECT(app->header_signup), "page", (gpointer)PAGE_SIGNUP);
     app->header_user = ui_label("", "header-user");
     gtk_widget_set_valign(app->header_user, GTK_ALIGN_CENTER);
+    /* Tên dài thì cắt bằng "...", không xuống dòng làm header cao lên. */
+    gtk_label_set_wrap(GTK_LABEL(app->header_user), FALSE);
+    gtk_label_set_ellipsize(GTK_LABEL(app->header_user), PANGO_ELLIPSIZE_END);
+    gtk_label_set_width_chars(GTK_LABEL(app->header_user), 14);
+    gtk_label_set_max_width_chars(GTK_LABEL(app->header_user), 22);
     app->header_logout = ui_button("Đăng xuất", "header-btn-login", G_CALLBACK(auth_logout_clicked), app);
     gtk_box_append(GTK_BOX(account), app->header_login);
     gtk_box_append(GTK_BOX(account), app->header_signup);
@@ -163,11 +171,12 @@ static void activate(GtkApplication *gtk_app, gpointer data) {
     gtk_stack_add_named(GTK_STACK(app->stack), flights_page_new(app), PAGE_FLIGHTS);
     gtk_stack_add_named(GTK_STACK(app->stack), booking_page_new(app), PAGE_BOOKING);
     gtk_stack_add_named(GTK_STACK(app->stack), tickets_page_new(app), PAGE_TICKETS);
+    gtk_stack_add_named(GTK_STACK(app->stack), notify_page_new(app), PAGE_NOTIFY);
     gtk_stack_add_named(GTK_STACK(app->stack), account_page_new(app), PAGE_ACCOUNT);
     gtk_box_append(GTK_BOX(root), app->stack);
     gtk_box_append(GTK_BOX(root), build_status_bar(app));
 
-    gtk_window_set_child(GTK_WINDOW(app->window), root);
+    gtk_window_set_child(GTK_WINDOW(app->window), notify_wrap_with_toast(app, root));
     app_set_logged_in(app, FALSE, NULL);
     app_show_page(app, PAGE_HOME);
     gtk_window_present(GTK_WINDOW(app->window));
