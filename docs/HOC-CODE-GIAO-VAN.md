@@ -1,6 +1,6 @@
 # Học code tầng giao vận: ai đọc file nào
 
-Chỉ gồm **tầng giao vận phía backend**: C `netcore` (gateway, khung tin, log, SMTP) và gói Go `internal/infra/bridge` (nhận khung, phiên, push). Không gồm nghiệp vụ trong `handlers/` (SQL, tính giá, khóa ghế...) và không gồm app GTK.
+Chỉ gồm **tầng giao vận phía backend**: C `netcore` (gateway, khung tin, log, SMTP) và gói Go `internal/infra/bridge` (nhận khung, phiên, push). Không gồm nghiệp vụ trong `handlers/` (SQL, tính giá, khóa ghế...). Phía client chỉ lấy phần mạng của app GTK (thư mục `app/src/net`), xem mục 4.
 
 Chức năng lấy theo bảng thông tin nhóm 7. Bỏ qua mục 7, 8, 9 (admin, chưa có người) và mục 16 (giao diện).
 
@@ -76,7 +76,46 @@ Phần đọc thêm cho mục 1: [bridge.c](../backend/netcore/src/bridge/bridge
 
 **Lưu ý khi bảo vệ:** đăng nhập sai 5 lần bị khóa, băm bcrypt, cache tìm kiếm 30 s đều là nghiệp vụ trong `handlers/`, không phải tầng giao vận. Nếu được hỏi thì chỉ ra chúng nằm ở `handlers/native_store.go` (đăng nhập, khóa 5 lần sai, bcrypt) và `handlers/native_flight.go` (cache tìm kiếm), rồi quay về phần mạng ở trên.
 
-## 4. Gợi ý cách học
+## 4. Phía client (app GTK, chỉ phần mạng)
+
+Client thật không phải chương trình dòng lệnh như bài tập mà nằm trong app: [net_client.c](../app/src/net/net_client.c) giữ vai trò `client.c`. App chạy trên Windows nên client tự cài lại khung 32 byte bằng Winsock, không dùng [echo_transport.c](../backend/netcore/src/protocol/echo_transport.c). Đặt hai file cạnh nhau sẽ thấy cùng một định dạng khung. Các trang giao diện (`pages/`, `booking/`) thuộc mục 16, chỉ cần biết tên hàm nhận dữ liệu.
+
+### 4.1. Cả hai cùng học (mục 1)
+
+| # | File | Học gì |
+|---|---|---|
+| 1 | [protocol.h](../app/src/net/protocol.h) | Mã thông điệp phía client, phải khớp [types.go](../backend/internal/infra/bridge/types.go). `PUSH_*` là tin server đẩy về. `LOCAL_SESSION_RESUMED` (0xFFFF) chỉ dùng trong app, không đi trên mạng |
+| 2 | [net_client.h](../app/src/net/net_client.h), [net_client.c](../app/src/net/net_client.c) | `net_client_new` (`WSAStartup` 2.2, kết nối lười: chưa nối khi tạo). `connect_client` (`getaddrinfo`, thử lần lượt từng địa chỉ IPv4/IPv6, `SO_RCVTIMEO`/`SO_SNDTIMEO` 5 s, `connect`). `write_all`/`read_all` (lặp tới khi đủ byte). `send_frame` (đóng khung big-endian, CRC tính khi ô crc còn bằng 0). `read_frame` (kiểm magic, version, độ dài **trước** `malloc`, rồi kiểm CRC). `wait_response` (chờ đúng `req_id`, bỏ phản hồi đến muộn). `net_client_request` |
+| 3 | [request.c](../app/src/net/request.c) | Vì sao cần worker thread: socket chặn tới 5 s, GTK chỉ cho main thread sửa widget. `net_request` xếp việc vào `GAsyncQueue`, `worker_main` gửi, `g_main_context_invoke` trả kết quả về main thread. Chỉ một worker vì gateway chỉ nhận một yêu cầu đang chờ mỗi kết nối (`pending_id`) |
+| 4 | [main.c](../app/src/main.c) | Đọc `LTM_SERVER_HOST`, `LTM_SERVER_PORT` (mặc định 127.0.0.1:9000), gọi `net_client_new` |
+
+### 4.2. Tuấn Anh
+
+| Chức năng | File | Phần cần đọc |
+|---|---|---|
+| **11. Chọn ghế** | [net_client.c](../app/src/net/net_client.c) | Nhánh `KIND_PUSH` trong `wait_response`: tin đẩy đến giữa lúc chờ phản hồi không được làm mất |
+| | [request.c](../app/src/net/request.c) | `on_push` chạy trên worker thread, chỉ sao chép rồi chuyển qua `deliver_push` sang main thread |
+| | [app.c](../app/src/core/app.c) | `app_handle_push` nhánh `PUSH_SEAT_MAP_CHANGED` gọi `booking_on_seat_map_changed` để màn chọn ghế tải lại |
+| **12. Đặt vé và thanh toán** | [net_client.c](../app/src/net/net_client.c) | `next_id` (mỗi yêu cầu một `req_id` mới), `seq`. Nhãn `network_error` trong `net_client_request`: lỗi mạng thì đóng socket và báo lỗi, **không** tự gửi lại, vì gửi lại thanh toán có thể bị xử lý hai lần. Lần gửi sau tự nối lại |
+| **14. Quản lý vé** | [net_client.c](../app/src/net/net_client.c) | Tra cứu, hủy, gửi lại vé đều qua `net_client_request`. `NetReply.status` mang mã 404/409 của server |
+| **15. Nhận thông báo** | [net_client.c](../app/src/net/net_client.c) | `net_client_poll`: `select` với timeout 0 nên không chặn, đọc PUSH đang chờ, trả PONG nếu nhận PING, mất kết nối thì `disconnect_client` |
+| | [request.c](../app/src/net/request.c) | `worker_main` gọi `net_client_poll` mỗi 100 ms khi hàng đợi rảnh |
+| | [app.c](../app/src/core/app.c) | Nhánh `PUSH_FLIGHT_NOTICE` gọi `notify_on_push`. Nhánh `LOCAL_SESSION_RESUMED` gọi `notify_refresh` để tải thông báo bị lỡ lúc mất mạng |
+
+**Chưa có trong code:** app không tự gửi lại yêu cầu và không dùng cờ `ECHO_FLAG_RETRANS` (chỉ [echo_client.c](../backend/netcore/tools/echo_client.c) có). App không ghi log ra file. Gateway không chủ động gửi PING cho app, nên nhánh trả PONG trong app hiện chưa được dùng.
+
+### 4.3. Hiếu
+
+| Chức năng | File | Phần cần đọc |
+|---|---|---|
+| **2. Đăng nhập** | [net_client.c](../app/src/net/net_client.c) | Server gắn danh tính theo kết nối, nên kết nối mới phải gửi `AUTH_RESUME`: `net_client_set_session`, cờ `must_resume`, `disconnect_client` bật lại cờ. "Bước 1" trong `net_client_request` gửi `AUTH_RESUME` trước yêu cầu thật; bị 401 thì quên phiên. `net_client_poll` tự nối lại tối đa 5 s một lần khi đang đăng nhập. `session_mu`: vì sao cần mutex (main thread đăng nhập/đăng xuất, worker thread đọc) |
+| | [app.c](../app/src/core/app.c) | `app_save_session`, `app_load_session`: lưu `sessionId` ra file để mở lại app vẫn còn đăng nhập |
+| | [request.c](../app/src/net/request.c) | `deliver_result`: nhận 401 ở yêu cầu cần đăng nhập thì đăng xuất cục bộ |
+| **3. Đăng ký** | [net_client.h](../app/src/net/net_client.h) | `NetReply`: `error` là lỗi mạng (không nối được, khung hỏng), `status` là lỗi server trả về (vd 409 `EMAIL_EXISTS`). Phải phân biệt hai loại khi bị hỏi |
+| **4–6. Tìm kiếm, lọc, so sánh** | [net_client.c](../app/src/net/net_client.c) | `MAX_PAYLOAD` 1 MiB khớp gateway, kiểm trước `malloc` trong `read_frame`. Timeout nhận 5 s (`SO_RCVTIMEO`) ngắn hơn `RequestTimeout` 15 s của Go: yêu cầu chậm hơn 5 s thì app báo lỗi trước |
+| **13. Gửi vé qua mail** | [tickets_page.c](../app/src/pages/tickets_page.c) | App không nói chuyện với mail server. Nó chỉ gửi `TICKET_RESEND` qua đường chung, `on_resend_reply` đọc `emailEnabled`. Phần mạng của mail nằm hết ở server (mục 3) |
+
+## 5. Gợi ý cách học
 
 1. Chạy `make` trong `backend/netcore`, rồi thử `echo_server` + `echo_client` qua `lossy_proxy` để thấy CRC bắt lỗi và gửi lại.
 2. Chạy đủ hệ thống, mở `backend/netcore/logs/gateway.log` và `backend/logs/bridge.log`, bấm một thao tác trong app rồi lần theo một `req_id` qua cả hai file.
