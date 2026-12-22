@@ -12,18 +12,26 @@
  *   ├──────────────────────────────────────┤
  *   │ MÃ ĐẶT CHỖ    CHỖ NGỒI    MÃ VÉ       │  phần dưới: nền trắng
  *   └──────────────────────────────────────┘
+ *
+ * File chỉ dựng widget từ JSON, không gửi request và không giữ trạng thái. Hai hàm công khai:
+ *   ticket_view_pass    một thẻ lên máy bay (như hình trên) cho một vé/hành khách;
+ *   ticket_view_booking thẻ tóm tắt cả đơn (dùng ở "Vé của tôi"), chứa các thẻ lên máy bay
+ *                       nếu đơn đã thanh toán.
+ * Màu sắc/kiểu chữ nằm trong các lớp CSS pass-*, chip-* của resources/style.css.
  */
-#include "booking/ticket_view.h"
+#include "booking/ticket_view.h"  /* khai báo hàm; kéo theo <gtk/gtk.h>, <json-glib/json-glib.h> */
 
-#include "ui/widgets.h"
-#include "util/format.h"
-#include "util/json_util.h"
+#include "ui/widgets.h"           /* ui_label, ui_icon_text, ui_picture, ui_card, ui_spacer */
+#include "util/format.h"          /* fmt_time, fmt_date_long, fmt_money, fmt_class_name,
+                                   * fmt_passenger_type, fmt_flight_status */
+#include "util/json_util.h"       /* json_obj, json_arr, json_str, json_int */
 
 /* Giờ phải có mặt ở cửa ra máy bay: 40 phút trước giờ khởi hành. */
 static char *boarding_time(const char *departure_iso) {
     GDateTime *dep = g_date_time_new_from_iso8601(departure_iso, NULL);
-    if (!dep) return g_strdup("—");
+    if (!dep) return g_strdup("—");  /* Không có giờ bay hợp lệ: hiện gạch ngang. */
     GDateTime *board = g_date_time_add_minutes(dep, -40);
+    /* Đổi ngược ra ISO rồi qua fmt_time để dùng chung cách quy đổi sang giờ Việt Nam. */
     char *iso = g_date_time_format_iso8601(board);
     char *text = fmt_time(iso, "%H:%M");
     g_free(iso);
@@ -33,6 +41,7 @@ static char *boarding_time(const char *departure_iso) {
 }
 
 /* Một ô thông tin trên phần đỏ: nhãn nhỏ viết hoa + icon + giá trị đậm. */
+/* Gắn vào ô (col, row) của lưới 2 cột; icon dùng bản trắng vì nằm trên nền đỏ. */
 static void pass_field(GtkWidget *grid, int col, int row, const char *caption, const char *icon, const char *value) {
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
     gtk_widget_set_hexpand(box, TRUE);
@@ -42,6 +51,7 @@ static void pass_field(GtkWidget *grid, int col, int row, const char *caption, c
 }
 
 /* Một ô ở phần trắng phía dưới. */
+/* Giá trị cho phép bôi đen để khách sao chép mã đặt chỗ / mã vé. */
 static GtkWidget *pass_footer_item(const char *caption, const char *value, const char *css) {
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
     gtk_widget_set_hexpand(box, TRUE);
@@ -52,6 +62,12 @@ static GtkWidget *pass_footer_item(const char *caption, const char *value, const
     return box;
 }
 
+/*
+ * Dựng thẻ lên máy bay cho vé @p ticket thuộc đơn @p booking.
+ * Thông tin chuyến lấy từ booking.flight, trừ khi vé có flightId trùng returnFlight
+ * (vé chiều về của đơn khứ hồi) thì lấy từ booking.returnFlight.
+ * Trả về: hộp dọc rộng 520 px gồm phần trên (đỏ) và phần dưới (trắng).
+ */
 GtkWidget *ticket_view_pass(JsonObject *booking, JsonObject *ticket) {
     JsonObject *f = json_obj(booking, "flight");
     JsonObject *return_f = json_obj(booking, "returnFlight");
@@ -61,7 +77,7 @@ GtkWidget *ticket_view_pass(JsonObject *booking, JsonObject *ticket) {
     gtk_widget_add_css_class(pass, "boarding-pass");
     gtk_widget_set_size_request(pass, 520, -1);
     gtk_widget_set_halign(pass, GTK_ALIGN_CENTER);
-    gtk_widget_set_overflow(pass, GTK_OVERFLOW_HIDDEN);
+    gtk_widget_set_overflow(pass, GTK_OVERFLOW_HIDDEN);  /* Cắt nội dung theo góc bo của thẻ. */
 
     /* ---- Phần trên: nền đỏ ---- */
     GtkWidget *top = gtk_box_new(GTK_ORIENTATION_VERTICAL, 18);
@@ -77,6 +93,7 @@ GtkWidget *ticket_view_pass(JsonObject *booking, JsonObject *ticket) {
     gtk_box_append(GTK_BOX(head), brand);
     gtk_box_append(GTK_BOX(top), head);
 
+    /* Chuẩn bị chuỗi cho các ô (đều cấp phát mới, giải phóng sau khi gắn vào lưới). */
     char *date = fmt_time(json_str(f, "departureTime"), "%d/%m/%Y");
     char *dep = fmt_time(json_str(f, "departureTime"), "%H:%M");
     char *board = boarding_time(json_str(f, "departureTime"));
@@ -84,6 +101,7 @@ GtkWidget *ticket_view_pass(JsonObject *booking, JsonObject *ticket) {
     char *to = g_strdup_printf("%s %s", json_str(f, "arrivalCity"), json_str(f, "arrivalCityName"));
     char *who = g_strdup_printf("%s (%s)", json_str(ticket, "passengerName"), fmt_passenger_type(json_str(ticket, "type")));
 
+    /* Lưới 2 cột × 4 hàng: (cột, hàng) như sơ đồ ở đầu file. */
     GtkWidget *grid = gtk_grid_new();
     gtk_grid_set_row_spacing(GTK_GRID(grid), 16);
     gtk_grid_set_column_spacing(GTK_GRID(grid), 24);
@@ -102,6 +120,7 @@ GtkWidget *ticket_view_pass(JsonObject *booking, JsonObject *ticket) {
     /* ---- Phần dưới: nền trắng ---- */
     GtkWidget *bottom = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 16);
     gtk_widget_add_css_class(bottom, "pass-bottom");
+    /* Em bé không có ghế riêng (seatCode rỗng) → hiện "Bế theo". */
     const char *seat = json_str(ticket, "seatCode");
     gtk_box_append(GTK_BOX(bottom), pass_footer_item("MÃ ĐẶT CHỖ", json_str(booking, "pnr"), "pass-footer-value"));
     gtk_box_append(GTK_BOX(bottom), pass_footer_item("CHỖ NGỒI", *seat ? seat : "Bế theo", "pass-footer-seat"));
@@ -111,6 +130,7 @@ GtkWidget *ticket_view_pass(JsonObject *booking, JsonObject *ticket) {
 }
 
 /* Nhãn + lớp CSS cho trạng thái đơn. */
+/* [OUT] text, css. Trạng thái không nhận ra được coi là "Đã hủy". */
 static void booking_status(const char *status, const char **text, const char **css) {
     if (g_strcmp0(status, "confirmed") == 0) { *text = "Đã thanh toán"; *css = "chip-success"; }
     else if (g_strcmp0(status, "pending") == 0) { *text = "Đang giữ chỗ"; *css = "chip-warning"; }
@@ -121,7 +141,7 @@ static void booking_status(const char *status, const char **text, const char **c
 /* Dòng cảnh báo khi chuyến không còn đúng lịch (trễ, hủy, đang bay...). */
 static void append_flight_status(GtkWidget *card, JsonObject *flight) {
     const char *text = fmt_flight_status(json_str(flight, "status"));
-    if (!*text) return;
+    if (!*text) return;  /* Chuyến bình thường: fmt_flight_status trả "" nên không thêm gì. */
     char *line = g_strdup_printf("%s: %s", json_str(flight, "flightNumber"), text);
     GtkWidget *chip = ui_label(line, "chip-warning");
     gtk_widget_set_halign(chip, GTK_ALIGN_START);
@@ -129,6 +149,14 @@ static void append_flight_status(GtkWidget *card, JsonObject *flight) {
     g_free(line);
 }
 
+/*
+ * Thẻ tóm tắt một đơn cho trang "Vé của tôi" / tra cứu:
+ *   [PNR] [chip trạng thái] ............ [tổng tiền]
+ *   tuyến · ngày giờ · hãng số hiệu   (+ cảnh báo trễ/hủy nếu có)
+ *   chiều về (nếu khứ hồi)
+ *   đã thanh toán: các thẻ lên máy bay; chưa: chỉ liệt kê tên hành khách
+ *   dòng hoàn tiền (nếu đơn đã hủy có hoàn tiền)
+ */
 GtkWidget *ticket_view_booking(JsonObject *booking) {
     JsonObject *f = json_obj(booking, "flight");
     const char *status = json_str(booking, "status");
@@ -166,6 +194,8 @@ GtkWidget *ticket_view_booking(JsonObject *booking) {
 
     JsonArray *tickets = json_arr(booking, "tickets");
     guint n = tickets ? json_array_get_length(tickets) : 0;
+    /* Chỉ đơn đã thanh toán mới có thẻ lên máy bay; đơn giữ chỗ/hết hạn/hủy thì chỉ hiện
+     * danh sách tên cách nhau bằng dấu phẩy. */
     if (g_strcmp0(status, "confirmed") == 0) {
         for (guint i = 0; i < n; i++)
             gtk_box_append(GTK_BOX(card), ticket_view_pass(booking, json_array_get_object_element(tickets, i)));
@@ -180,6 +210,7 @@ GtkWidget *ticket_view_booking(JsonObject *booking) {
         g_string_free(names, TRUE);
     }
 
+    /* Đơn đã hủy qua MSG_BOOKING_CANCEL có object "refund": {amount, fee}. */
     JsonObject *refund = json_obj(booking, "refund");
     if (refund) {
         char *amount = fmt_money(json_int(refund, "amount"));

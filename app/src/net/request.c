@@ -46,8 +46,9 @@ static gboolean deliver_result(gpointer data) {
         app_set_logged_in(app, FALSE, NULL);
     }
 
-    task->handler(app, &task->reply);
+    task->handler(app, &task->reply);  /* reply chỉ hợp lệ trong lúc callback chạy */
 
+    /* Callback xong thì giải phóng mọi thứ Task sở hữu: body/error của reply, payload, Task. */
     net_reply_clear(&task->reply);
     g_free(task->json);
     g_free(task);
@@ -101,7 +102,10 @@ static gpointer worker_main(gpointer data) {
             g_free(task);
             break;
         }
+        /* Gửi và CHỜ phản hồi (có thể tới 5 giây/lần đọc). Trong lúc này các Task khác
+         * nằm chờ trong hàng đợi, nên request luôn đi tuần tự trên một kết nối. */
         task->reply = net_client_request(app->network, task->type, task->json);
+        /* Không giải phóng task ở đây: quyền sở hữu chuyển sang deliver_result trên main thread. */
         g_main_context_invoke(NULL, deliver_result, task);
     }
     return NULL;

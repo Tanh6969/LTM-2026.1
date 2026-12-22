@@ -11,20 +11,25 @@
  *   lượt 2: FLIGHT_SEARCH  to -> from,  ngày về   -> người dùng chọn chuyến về
  *           -> booking_start(chuyến đi, chuyến về)
  * Ở lượt 2, chuyến cất cánh trước khi chuyến đi hạ cánh bị khóa (server cũng từ chối).
+ *
+ * Lọc/sắp xếp làm hoàn toàn ở client: server trả cả danh sách một lần; GtkListBox gọi
+ * row_visible (lọc) và row_compare (sắp xếp) cho từng dòng mỗi khi refilter() được gọi,
+ * nên đổi bộ lọc không cần gửi request mới.
  */
-#include "pages/flights_page.h"
+#include "pages/flights_page.h"     /* flights_page_new, flights_page_search */
 
-#include <stdlib.h>
-#include <string.h>
+#include <stdlib.h>                 /* atoi: đổi "08"/"30" (giờ/phút) sang số */
+#include <string.h>                 /* memset: xóa hành trình cũ */
 
-#include "booking/booking_flow.h"
-#include "net/protocol.h"
-#include "net/request.h"
-#include "pages/home_page.h"
-#include "ui/widgets.h"
-#include "util/format.h"
-#include "util/json_util.h"
+#include "booking/booking_flow.h"   /* booking_start: bắt đầu đặt vé khi chọn chuyến */
+#include "net/protocol.h"           /* MSG_FLIGHT_SEARCH, MSG_FLIGHT_COMPARE */
+#include "net/request.h"            /* net_request */
+#include "pages/home_page.h"        /* home_page_selected_class, home_page_focus_search */
+#include "ui/widgets.h"             /* ui_label, ui_button, ui_card, ui_icon, ui_icon_text, ui_picture, ... */
+#include "util/format.h"            /* fmt_time, fmt_money, fmt_duration, fmt_date_long, fmt_class_name */
+#include "util/json_util.h"         /* json_begin/add/finish, json_parse_object, json_str/int/arr */
 
+/* Widget + trạng thái của trang kết quả (fp = flights page). */
 static struct {
     /* Thanh thông tin hành trình (dưới banner, giống FlightHeader của web) */
     GtkWidget *bar_route, *bar_cities, *bar_date, *bar_pax, *bar_class;
@@ -53,15 +58,19 @@ static struct {
     } trip;
 } fp;
 
+/* Thứ tự phải khớp các mục của ô "Sắp xếp theo" và các nút radio "Giờ khởi hành". */
 enum { SORT_PRICE, SORT_DURATION, SORT_EARLY, SORT_LATE };
 enum { TIME_ALL, TIME_MORNING, TIME_AFTERNOON, TIME_EVENING };
 
+/* Đọc số nguyên đã gắn vào dòng bằng GINT_TO_POINTER (xem add_flight_row). */
 #define ROW_INT(row, key) GPOINTER_TO_INT(g_object_get_data(G_OBJECT(row), key))
 
 /* ========================================================================= */
 /* Lọc và sắp xếp                                                             */
 /* ========================================================================= */
 
+/* Hãng @p airline có đang được tích trong bộ lọc không. Không tìm thấy ô (hãng chưa có
+ * trong bộ lọc) thì coi như được hiện. */
 static gboolean airline_checked(const char *airline) {
     for (GtkWidget *c = gtk_widget_get_first_child(fp.airlines); c; c = gtk_widget_get_next_sibling(c))
         if (g_strcmp0(g_object_get_data(G_OBJECT(c), "airline"), airline) == 0)
@@ -69,6 +78,8 @@ static gboolean airline_checked(const char *airline) {
     return TRUE;
 }
 
+/* Hàm lọc của GtkListBox: TRUE = hiện dòng. Dòng phải thỏa CẢ BA điều kiện: giá trong
+ * khoảng ngân sách (nghìn đồng), hãng đang tích, giờ khởi hành thuộc khung đang chọn. */
 static gboolean row_visible(GtkListBoxRow *row, gpointer data) {
     (void)data;
     int price_k = ROW_INT(row, "price-k");
@@ -86,6 +97,9 @@ static gboolean row_visible(GtkListBoxRow *row, gpointer data) {
     }
 }
 
+/* Hàm sắp xếp của GtkListBox: âm nếu a đứng trước b. Chọn khóa theo ô "Sắp xếp theo";
+ * "muộn nhất" dùng cùng khóa giờ đi nhưng đảo dấu. (x > y) - (x < y) trả -1/0/1 mà không
+ * bị tràn số như phép x - y. */
 static int row_compare(GtkListBoxRow *a, GtkListBoxRow *b, gpointer data) {
     (void)data;
     const char *key = "price-k";
@@ -100,11 +114,13 @@ static int row_compare(GtkListBoxRow *a, GtkListBoxRow *b, gpointer data) {
     return sign * ((x > y) - (x < y));
 }
 
+/* Yêu cầu GtkListBox chạy lại hàm lọc và hàm sắp xếp cho mọi dòng. */
 static void refilter(void) {
     gtk_list_box_invalidate_filter(GTK_LIST_BOX(fp.results));
     gtk_list_box_invalidate_sort(GTK_LIST_BOX(fp.results));
 }
 
+/* Hai dạng callback (tín hiệu thường / "notify::thuộc tính") cùng chỉ gọi refilter. */
 static void on_filter_changed(GtkWidget *widget, gpointer data) { (void)widget; (void)data; refilter(); }
 static void on_filter_notify(GObject *obj, GParamSpec *pspec, gpointer data) { (void)obj; (void)pspec; (void)data; refilter(); }
 
@@ -112,6 +128,7 @@ static void on_filter_notify(GObject *obj, GParamSpec *pspec, gpointer data) { (
 /* So sánh chuyến                                                             */
 /* ========================================================================= */
 
+/* Nút "So sánh n chuyến": chỉ bật khi chọn 2–4 chuyến. */
 static void update_compare_button(void) {
     char *text = g_strdup_printf("So sánh %u chuyến đã chọn", fp.compare_selected);
     gtk_button_set_label(GTK_BUTTON(fp.compare_button), text);
@@ -119,6 +136,7 @@ static void update_compare_button(void) {
     gtk_widget_set_sensitive(fp.compare_button, fp.compare_selected >= 2 && fp.compare_selected <= 4);
 }
 
+/* Tích/bỏ tích "So sánh chuyến này": đếm số chuyến đang được chọn. */
 static void on_compare_toggled(GtkCheckButton *check, gpointer data) {
     (void)data;
     if (gtk_check_button_get_active(check)) fp.compare_selected++;
@@ -126,6 +144,8 @@ static void on_compare_toggled(GtkCheckButton *check, gpointer data) {
     update_compare_button();
 }
 
+/* Nhận MSG_FLIGHT_COMPARE: {data:[chuyến, ...]} → mỗi chuyến một thẻ đặt cạnh nhau, gồm
+ * giờ, thời lượng, giá ba hạng ghế, hành lý và phí đổi/hủy. */
 static void on_compare_reply(App *app, const NetReply *reply) {
     (void)app;
     ui_clear_box(fp.compare_box);
@@ -178,6 +198,9 @@ static void on_compare_reply(App *app, const NetReply *reply) {
     if (parser) g_object_unref(parser);
 }
 
+/* Bấm "So sánh": gom flightId của các dòng đang tích thành mảng số rồi gửi
+ * MSG_FLIGHT_COMPARE {class, flightIds:[...]}. Duyệt con của GtkListBox; dòng nào không
+ * gắn "compare-check" (vd. placeholder) thì bỏ qua. */
 static void on_compare_clicked(GtkButton *button, gpointer data) {
     (void)button;
     App *app = data;
@@ -200,8 +223,10 @@ static void on_compare_clicked(GtkButton *button, gpointer data) {
 /* Danh sách kết quả                                                          */
 /* ========================================================================= */
 
-static void search_leg(App *app);
+static void search_leg(App *app);  /* định nghĩa ở dưới; on_choose_flight cần gọi trước */
 
+/* Bấm nút giá trên một chuyến: một chiều → đặt vé ngay; khứ hồi lượt 1 → nhớ chuyến đi và
+ * tìm chiều về; khứ hồi lượt 2 → đặt vé với cả hai chuyến. */
 static void on_choose_flight(GtkButton *button, gpointer data) {
     App *app = data;
     const char *id = g_object_get_data(G_OBJECT(button), "flight-id");
@@ -225,10 +250,12 @@ static void on_change_outbound(GtkButton *button, gpointer app) {
     search_leg(app);
 }
 
+/* Xóa kết quả cũ trước mỗi lần tìm: các dòng, các ô lọc hãng, khung so sánh. */
 static void clear_results(void) {
     /* Placeholder cũng là con của GtkListBox nên chỉ xóa các GtkListBoxRow. */
     GtkWidget *child = gtk_widget_get_first_child(fp.results);
     while (child) {
+        /* Lấy anh em kế tiếp TRƯỚC khi gỡ, vì child bị hủy ngay khi gỡ khỏi danh sách. */
         GtkWidget *next = gtk_widget_get_next_sibling(child);
         if (GTK_IS_LIST_BOX_ROW(child)) gtk_list_box_remove(GTK_LIST_BOX(fp.results), child);
         child = next;
@@ -260,12 +287,13 @@ static GtkWidget *time_block(const char *time, const char *code) {
  */
 static void add_flight_row(App *app, JsonObject *f, const char *badges) {
     const char *id = json_str(f, "flightId");
+    /* totalPrice: tổng tiền cho TẤT CẢ hành khách của lần tìm (server đã nhân theo số khách). */
     gint64 price = json_int(f, "totalPrice");
     int duration = (int)json_int(f, "durationMinutes");
     int seats_left = (int)json_int(f, "seatsLeft");
 
     GtkWidget *row = gtk_list_box_row_new();
-    gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(row), FALSE);
+    gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(row), FALSE);  /* chỉ nút giá mới bấm được */
     GtkWidget *layout = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 24);
 
     /* ---- Bên trái: hành trình ---- */
@@ -329,6 +357,7 @@ static void add_flight_row(App *app, JsonObject *f, const char *badges) {
     gtk_box_append(GTK_BOX(fare), fare_price);
     gtk_button_set_child(GTK_BUTTON(choose), fare);
     gtk_widget_set_tooltip_text(choose, "Tổng giá cho tất cả hành khách. Bấm để đặt vé.");
+    /* Bản sao flightId gắn vào nút; tự g_free khi nút bị hủy (lúc tìm lại). */
     g_object_set_data_full(G_OBJECT(choose), "flight-id", g_strdup(id), g_free);
     g_signal_connect(choose, "clicked", G_CALLBACK(on_choose_flight), app);
 
@@ -347,6 +376,7 @@ static void add_flight_row(App *app, JsonObject *f, const char *badges) {
         /* Khứ hồi lượt 2: chuyến về phải cất cánh SAU khi chuyến đi hạ cánh. */
         GDateTime *out_arr = g_date_time_new_from_iso8601(fp.trip.out_arrival, NULL);
         GDateTime *dep_time = g_date_time_new_from_iso8601(json_str(f, "departureTime"), NULL);
+        /* compare <= 0: cất cánh trước hoặc đúng lúc chuyến đi hạ cánh → khóa nút. */
         if (out_arr && dep_time && g_date_time_compare(dep_time, out_arr) <= 0) {
             gtk_widget_set_sensitive(choose, FALSE);
             gtk_widget_set_tooltip_text(choose, "Chuyến này cất cánh trước khi chuyến đi của bạn hạ cánh.");
@@ -376,11 +406,14 @@ static void add_flight_row(App *app, JsonObject *f, const char *badges) {
     gtk_box_append(GTK_BOX(layout), actions);
 
     gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(row), layout);
+    /* Gắn dữ liệu cho lọc/sắp xếp/so sánh (xem mô tả ở đầu file). Số nguyên được nhét thẳng
+     * vào con trỏ bằng GINT_TO_POINTER nên không cần cấp phát; giá chia 1000 cho vừa int. */
     g_object_set_data(G_OBJECT(row), "compare-check", check);
     g_object_set_data_full(G_OBJECT(row), "flight-id", g_strdup(id), g_free);
     g_object_set_data_full(G_OBJECT(row), "airline", g_strdup(json_str(f, "airline")), g_free);
     g_object_set_data(G_OBJECT(row), "price-k", GINT_TO_POINTER((int)(price / 1000)));
     g_object_set_data(G_OBJECT(row), "duration", GINT_TO_POINTER(duration));
+    /* Giờ đi theo giờ Việt Nam, đổi ra phút trong ngày để lọc theo buổi và sắp xếp. */
     char *hour = fmt_time(json_str(f, "departureTime"), "%H");
     char *minute = fmt_time(json_str(f, "departureTime"), "%M");
     g_object_set_data(G_OBJECT(row), "dep-minute", GINT_TO_POINTER(atoi(hour) * 60 + atoi(minute)));
@@ -390,6 +423,8 @@ static void add_flight_row(App *app, JsonObject *f, const char *badges) {
     g_free(minute);
 }
 
+/* Thêm ô tích cho hãng @p airline vào bộ lọc nếu chưa có (mặc định tích). Danh sách hãng
+ * vì thế được dựng từ chính kết quả tìm kiếm. */
 static void add_airline_filter(const char *airline) {
     for (GtkWidget *c = gtk_widget_get_first_child(fp.airlines); c; c = gtk_widget_get_next_sibling(c))
         if (g_strcmp0(g_object_get_data(G_OBJECT(c), "airline"), airline) == 0) return;
@@ -400,6 +435,8 @@ static void add_airline_filter(const char *airline) {
     gtk_box_append(GTK_BOX(fp.airlines), check);
 }
 
+/* Nhận MSG_FLIGHT_SEARCH: {data:[chuyến, ...]}. Gắn nhãn nổi bật, thêm từng dòng, cập nhật
+ * số chuyến và bộ lọc hãng, rồi lọc/sắp xếp theo cài đặt hiện tại. */
 static void on_search_reply(App *app, const NetReply *reply) {
     if (reply->error || reply->status) {
         char *msg = fmt_reply_error(reply);
@@ -431,6 +468,7 @@ static void on_search_reply(App *app, const NetReply *reply) {
         gint64 p = json_int(f, "totalPrice"), d = json_int(f, "durationMinutes");
         if (p < cheapest) cheapest = p;
         if (d < fastest) fastest = d;
+        /* Điểm "cân bằng": 1 triệu đồng ~ 2 giờ bay; điểm thấp nhất là "Đáng chọn". */
         double score = (double)p / 1000000.0 + (double)d / 120.0;
         if (score < best_score) { best_score = score; best = i; }
     }
@@ -456,6 +494,7 @@ static void on_search_reply(App *app, const NetReply *reply) {
 
 /* "2026-12-24" -> "Thứ Năm, 24/12/2026" (theo fmt_date_long). Cần g_free. */
 static char *long_day(const char *date) {
+    /* Ghép giờ trưa giờ Việt Nam để tạo ISO hợp lệ: không lệch sang ngày khác khi quy đổi. */
     char *iso = g_strdup_printf("%sT12:00:00+07:00", date);
     char *day = fmt_date_long(iso);
     g_free(iso);
@@ -519,6 +558,8 @@ static void search_leg(App *app) {
     app_set_status(app, back ? "Đang tìm chuyến về..." : "Đang tìm chuyến bay...");
 
     JsonBuilder *b = json_begin();
+    /* Payload MSG_FLIGHT_SEARCH: mã IATA đi/đến, ngày YYYY-MM-DD, hạng ghế và số khách
+     * (server dùng số khách để tính totalPrice và kiểm tra còn đủ ghế). */
     json_add_str(b, "departureCity", from);
     json_add_str(b, "arrivalCity", to);
     json_add_str(b, "flightDate", date);
@@ -531,6 +572,13 @@ static void search_leg(App *app) {
     net_request(app, MSG_FLIGHT_SEARCH, json_finish(b), on_search_reply);
 }
 
+/*
+ * Điểm vào từ form tìm kiếm ở trang chủ (đã kiểm tra hợp lệ ở đó).
+ * Tham số: from/to - mã IATA; date - ngày đi YYYY-MM-DD; return_date - ngày về, NULL/"" =
+ *          một chiều.
+ * Chụp số khách và hạng ghế vào app->last_search (luồng đặt vé dùng lại), chụp hành trình
+ * vào fp.trip (bắt đầu từ lượt 1), rồi tìm.
+ */
 void flights_page_search(App *app, const char *from, const char *to, const char *date, const char *return_date) {
     const char *flight_class = home_page_selected_class(app);
     app->last_search.adults = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(app->adults));
@@ -550,6 +598,7 @@ void flights_page_search(App *app, const char *from, const char *to, const char 
     search_leg(app);
 }
 
+/* "Sửa tìm kiếm": về trang chủ, form vẫn giữ giá trị cũ. */
 static void on_edit_search(GtkButton *button, gpointer data) {
     (void)button;
     home_page_focus_search(data);
@@ -566,6 +615,7 @@ static void on_time_toggled(GtkCheckButton *radio, gpointer data) {
     refilter();
 }
 
+/* "Thiết lập lại": đưa mọi bộ lọc về mặc định (giá thấp nhất, mọi giờ, 0–100 triệu, mọi hãng). */
 static void on_reset_filters(GtkButton *button, gpointer data) {
     (void)button; (void)data;
     gtk_drop_down_set_selected(GTK_DROP_DOWN(fp.sort), SORT_PRICE);
@@ -596,6 +646,7 @@ static GtkWidget *filter_sidebar(void) {
     const char *times[] = {"Tất cả", "00:00 - 11:59 Sáng", "12:00 - 17:59 Chiều", "18:00 - 23:59 Tối"};
     for (int i = 0; i < 4; i++) {
         fp.time_radios[i] = gtk_check_button_new_with_label(times[i]);
+        /* Gom các nút vào nhóm của nút đầu → thành radio (chỉ chọn một). */
         if (i > 0) gtk_check_button_set_group(GTK_CHECK_BUTTON(fp.time_radios[i]), GTK_CHECK_BUTTON(fp.time_radios[0]));
         gtk_box_append(GTK_BOX(side), fp.time_radios[i]);
     }
@@ -607,6 +658,7 @@ static GtkWidget *filter_sidebar(void) {
     gtk_box_append(GTK_BOX(side), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
     gtk_box_append(GTK_BOX(side), ui_label("Ngân sách (nghìn đồng)", "filter-label"));
     GtkWidget *prices = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    /* Đơn vị nghìn đồng (khớp "price-k"); 0–100.000 nghìn = 0–100 triệu, bước 100 nghìn. */
     fp.min_price = gtk_spin_button_new_with_range(0, 100000, 100);
     fp.max_price = gtk_spin_button_new_with_range(0, 100000, 100);
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(fp.max_price), 100000);
@@ -631,6 +683,7 @@ static GtkWidget *filter_sidebar(void) {
 }
 
 /* Ô thông tin trên thanh hành trình: nhãn xám nhỏ + giá trị đậm. */
+/* [OUT] value_out nhận nhãn giá trị để search_leg cập nhật; icon NULL = không có icon. */
 static GtkWidget *bar_item(const char *caption, GtkWidget **value_out, const char *icon) {
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
     gtk_box_append(GTK_BOX(box), ui_label(caption, "bar-caption"));
@@ -647,6 +700,12 @@ static GtkWidget *bar_item(const char *caption, GtkWidget **value_out, const cha
     return box;
 }
 
+/*
+ * Dựng trang kết quả một lần lúc khởi động:
+ *   banner ảnh → thanh hành trình (tuyến, thành phố, ngày, khách, hạng, Sửa tìm kiếm)
+ *   → hai cột: [Bộ lọc 260 px] | [số chuyến + So sánh, lỗi, dải khứ hồi, khung so sánh,
+ *     GtkListBox kết quả có placeholder + hàm lọc/sắp xếp].
+ */
 GtkWidget *flights_page_new(App *app) {
     /* Cả trang cuộn chung: banner → thanh hành trình → (bộ lọc | danh sách) */
     GtkWidget *scroll = gtk_scrolled_window_new();
@@ -737,6 +796,7 @@ GtkWidget *flights_page_new(App *app) {
     gtk_list_box_set_selection_mode(GTK_LIST_BOX(fp.results), GTK_SELECTION_NONE);
     fp.placeholder = ui_label("Chưa có chuyến bay. Hãy tìm hành trình ở trang chủ.", "empty-state");
     gtk_label_set_xalign(GTK_LABEL(fp.placeholder), 0.5);
+    /* Placeholder tự hiện khi không có dòng nào hiển thị (rỗng hoặc bị lọc hết). */
     gtk_list_box_set_placeholder(GTK_LIST_BOX(fp.results), fp.placeholder);
     gtk_list_box_set_filter_func(GTK_LIST_BOX(fp.results), row_visible, NULL, NULL);
     gtk_list_box_set_sort_func(GTK_LIST_BOX(fp.results), row_compare, NULL, NULL);

@@ -4,19 +4,28 @@
  *
  * Bấm "TÌM CHUYẾN": kiểm tra dữ liệu ngay ở client (mã sân bay, ngày, số khách) rồi gọi
  * flights_page_search() để gửi FLIGHT_SEARCH. Server Go vẫn kiểm tra lại mọi trường.
+ *
+ * Request duy nhất của trang: MSG_AIRPORT_LIST lúc khởi động, để:
+ *   - điền danh sách gợi ý vào popover của ô "Từ"/"Đến" (tìm được cả khi gõ không dấu);
+ *   - lập bảng app->airport_codes để kiểm tra mã IATA trước khi tìm.
+ * Phần còn lại là giao diện tĩnh: video/ảnh nền + thẻ tìm kiếm, dịch vụ, điểm đến nổi bật
+ * (bấm vào điền sẵn hành trình), giới thiệu, hãng bay, footer.
+ *
+ * Các ô của form (app->from, to, date, return_date, adults, children, infants,
+ * flight_class) nằm trong struct App vì trang kết quả và luồng đặt vé cũng đọc chúng.
  */
-#include "pages/home_page.h"
+#include "pages/home_page.h"      /* home_page_new, home_page_load_airports, home_page_focus_search, ... */
 
-#include <stdio.h>
-#include <string.h>
+#include <stdio.h>                /* sscanf: tách ngày/tháng/năm */
+#include <string.h>               /* strlen, strcmp, strstr, strrchr */
 
-#include "net/protocol.h"
-#include "net/request.h"
-#include "pages/flights_page.h"
-#include "pages/hero_media.h"
-#include "pages/tickets_page.h"
-#include "ui/widgets.h"
-#include "util/json_util.h"
+#include "net/protocol.h"         /* MSG_AIRPORT_LIST */
+#include "net/request.h"          /* net_request */
+#include "pages/flights_page.h"   /* flights_page_search: gửi FLIGHT_SEARCH và mở trang kết quả */
+#include "pages/hero_media.h"     /* hero_media_new, hero_media_controls: nền video/trình chiếu */
+#include "pages/tickets_page.h"   /* tickets_page_open: tab "Quản lý đặt vé" */
+#include "ui/widgets.h"           /* ui_label, ui_button, ui_card, ui_picture, ui_icon_text */
+#include "util/json_util.h"       /* json_parse_object, json_arr, json_str */
 
 /* Widget riêng của trang chủ. */
 static struct {
@@ -35,6 +44,9 @@ static struct {
 
 /* Bỏ dấu + chữ thường để "ha noi" khớp "Hà Nội". */
 static char *fold_text(const char *text) {
+    /* NFD tách chữ có dấu thành chữ gốc + dấu rời (vd "à" → "a" + dấu huyền). Sau đó bỏ
+     * các ký tự dấu rời (combining class khác 0) và đổi chữ thường. Lưu ý: "đ" không tách
+     * được theo NFD nên vẫn giữ nguyên. Kết quả cần g_free. */
     char *normalized = g_utf8_normalize(text ? text : "", -1, G_NORMALIZE_NFD);
     GString *out = g_string_new(NULL);
     for (const char *p = normalized; *p; p = g_utf8_next_char(p)) {
@@ -47,6 +59,8 @@ static char *fold_text(const char *text) {
 
 /* Mọi từ trong câu tìm đều xuất hiện trong nhãn, hoặc nhãn chứa chuỗi tìm khi bỏ ký tự đặc biệt. */
 static gboolean airport_matches(const char *query, const char *label) {
+    /* Cách 1: tách câu tìm theo khoảng trắng, mọi từ phải có trong nhãn ("ho minh" khớp
+     * "Ho Chi Minh City (SGN)"). Câu rỗng → không có từ nào → khớp tất cả. */
     char *q = fold_text(query), *l = fold_text(label);
     char **words = g_strsplit_set(q, " \t", -1);
     gboolean ok = TRUE;
@@ -54,6 +68,8 @@ static gboolean airport_matches(const char *query, const char *label) {
         if (*words[i] && !strstr(l, words[i])) ok = FALSE;
 
     if (!ok) {
+        /* Cách 2: bỏ hết dấu cách/ký tự đặc biệt ở cả hai rồi tìm chuỗi con, để "hanoi"
+         * vẫn khớp "Ha Noi (HAN)". */
         GString *q2 = g_string_new(NULL), *l2 = g_string_new(NULL);
         for (const char *p = q; *p; p = g_utf8_next_char(p))
             if (g_unichar_isalnum(g_utf8_get_char(p))) g_string_append_unichar(q2, g_utf8_get_char(p));
@@ -70,6 +86,8 @@ static gboolean airport_matches(const char *query, const char *label) {
 }
 
 /* Gõ vào ô điểm đi/đến -> lọc danh sách sân bay trong popover. */
+/* Mỗi nút trong popover lưu nhãn sân bay ở data "airport"; nút không khớp thì ẩn. Không
+ * còn nút nào hiện thì hiện nhãn "không tìm thấy" (data "empty" của list). */
 static void on_airport_query_changed(GtkEditable *entry, gpointer list) {
     const char *query = gtk_editable_get_text(entry);
     guint visible_count = 0;
@@ -83,11 +101,13 @@ static void on_airport_query_changed(GtkEditable *entry, gpointer list) {
     if (empty) gtk_widget_set_visible(empty, visible_count == 0);
 }
 
+/* Chọn một sân bay trong popover: điền nhãn "Thành phố (MÃ)" vào ô và đóng popover. */
 static void on_airport_chosen(GtkButton *button, gpointer entry) {
     gtk_editable_set_text(GTK_EDITABLE(entry), g_object_get_data(G_OBJECT(button), "airport"));
     gtk_popover_popdown(GTK_POPOVER(g_object_get_data(G_OBJECT(button), "popover")));
 }
 
+/* Hiện lại toàn bộ danh sách (bỏ lọc) mỗi khi mở popover, kể cả khi ô đang có chữ. */
 static void show_all_airports(GtkWidget *list) {
     guint visible_count = 0;
     for (GtkWidget *child = gtk_widget_get_first_child(list); child; child = gtk_widget_get_next_sibling(child)) {
@@ -99,6 +119,8 @@ static void show_all_airports(GtkWidget *list) {
     if (empty) gtk_widget_set_visible(empty, visible_count == 0);
 }
 
+/* Mở popover chọn sân bay. Ba cách mở (focus vào ô, bấm chuột vào ô, Enter / nút ghim)
+ * đều dẫn về đây qua các hàm bọc bên dưới, mỗi hàm khớp chữ ký của tín hiệu tương ứng. */
 static void open_airport_picker(GtkWidget *list) {
     show_all_airports(list);
     gtk_popover_popup(GTK_POPOVER(g_object_get_data(G_OBJECT(list), "popover")));
@@ -122,12 +144,17 @@ static void on_airport_picker_activated(GtkWidget *widget, gpointer list) {
     open_airport_picker(list);
 }
 
+/* Nút lịch bên cạnh ô ngày: mở popover chứa GtkCalendar. */
 static void on_open_popover(GtkWidget *widget, gpointer popover) {
     (void)widget;
     gtk_popover_popup(GTK_POPOVER(popover));
 }
 
 /* Ô "Từ"/"Đến": biểu tượng + nhãn + ô nhập; popover liệt kê sân bay. */
+/* [OUT] entry_out: ô nhập; list_out: hộp chứa các nút sân bay trong popover;
+ *       empty_out: nhãn "đang tải / không tìm thấy" nằm đầu danh sách.
+ * Ô nhập, popover và nhãn rỗng được gắn vào list bằng g_object_set_data để các callback
+ * chỉ cần nhận list là tìm được mọi thứ. */
 static GtkWidget *airport_field(const char *title, const char *initial, GtkWidget **entry_out,
                                 GtkWidget **list_out, GtkWidget **empty_out) {
     GtkWidget *field = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
@@ -144,11 +171,13 @@ static GtkWidget *airport_field(const char *title, const char *initial, GtkWidge
     gtk_widget_add_css_class(entry, "search-entry");
     gtk_box_append(GTK_BOX(content), entry);
 
+    /* Popover neo vào cả ô (field) để hiện ngay bên dưới; autohide: bấm ra ngoài thì đóng. */
     GtkWidget *popover = gtk_popover_new();
     gtk_widget_set_parent(popover, field);
     gtk_popover_set_autohide(GTK_POPOVER(popover), TRUE);
     GtkWidget *scroll = gtk_scrolled_window_new();
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    /* Cao theo nội dung nhưng tối đa 320 px, quá thì cuộn. */
     gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(scroll), 320);
     gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(scroll), TRUE);
     GtkWidget *list = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
@@ -164,6 +193,8 @@ static GtkWidget *airport_field(const char *title, const char *initial, GtkWidge
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), list);
     gtk_popover_set_child(GTK_POPOVER(popover), scroll);
 
+    /* Gõ chữ → lọc; Enter → mở danh sách; focus/bấm chuột vào ô → mở danh sách.
+     * GtkEntry không có tín hiệu focus/click riêng nên dùng event controller. */
     g_signal_connect(entry, "changed", G_CALLBACK(on_airport_query_changed), list);
     g_signal_connect(entry, "activate", G_CALLBACK(on_airport_picker_activated), list);
     GtkEventController *focus = gtk_event_controller_focus_new();
@@ -189,6 +220,7 @@ static GtkWidget *airport_field(const char *title, const char *initial, GtkWidge
 }
 
 /* Nhận AIRPORT_LIST: điền nút sân bay vào cả hai popover. */
+/* Body: {data:[{code, city}, ...]}. Dựng lại bảng mã hợp lệ và nút trong cả hai popover. */
 static void on_airports_reply(App *app, const NetReply *reply) {
     if (reply->error || reply->status) return; /* giữ nhãn "Đang tải", người dùng vẫn gõ mã IATA được */
 
@@ -197,6 +229,8 @@ static void on_airports_reply(App *app, const NetReply *reply) {
     JsonArray *items = json_arr(obj, "data");
     if (!items) { if (parser) g_object_unref(parser); return; }
 
+    /* Tập mã IATA (bảng băm dùng như set): khóa là chuỗi cấp phát, bảng tự g_free khóa khi
+     * hủy. Tạo lại từ đầu nếu nhận danh sách lần thứ hai. */
     if (app->airport_codes) g_hash_table_destroy(app->airport_codes);
     app->airport_codes = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
 
@@ -215,19 +249,21 @@ static void on_airports_reply(App *app, const NetReply *reply) {
         for (guint i = 0; i < count; i++) {
             JsonObject *airport = json_array_get_object_element(items, i);
             const char *code = json_str(airport, "code");
-            if (j == 0) g_hash_table_add(app->airport_codes, g_strdup(code));
+            if (j == 0) g_hash_table_add(app->airport_codes, g_strdup(code));  /* chỉ thêm một lần */
             char *text = g_strdup_printf("%s (%s)", json_str(airport, "city"), code);
             GtkWidget *item = ui_button(text, "airport-popover-item", G_CALLBACK(on_airport_chosen), entry);
-            g_object_set_data_full(G_OBJECT(item), "airport", text, g_free);
+            g_object_set_data_full(G_OBJECT(item), "airport", text, g_free);  /* nút sở hữu text */
             g_object_set_data(G_OBJECT(item), "popover", g_object_get_data(G_OBJECT(lists[j]), "popover"));
             gtk_box_append(GTK_BOX(lists[j]), item);
         }
         gtk_label_set_text(GTK_LABEL(empties[j]), count ? "Không tìm thấy sân bay phù hợp." : "Server chưa có dữ liệu sân bay.");
+        /* Áp ngay bộ lọc theo chữ đang có trong ô. */
         on_airport_query_changed(GTK_EDITABLE(entry), lists[j]);
     }
     if (parser) g_object_unref(parser);
 }
 
+/* Gửi MSG_AIRPORT_LIST (main.c gọi sau khi cửa sổ hiện). */
 void home_page_load_airports(App *app) {
     net_request(app, MSG_AIRPORT_LIST, g_strdup("{}"), on_airports_reply);
 }
@@ -237,6 +273,7 @@ void home_page_load_airports(App *app) {
 /* ========================================================================= */
 
 /* Ô ngày hiển thị dd/mm/yyyy như bản web; khi gửi server mới đổi sang YYYY-MM-DD. */
+/* Chọn một ngày trên lịch: ghi vào ô dạng dd/mm/yyyy rồi đóng popover. */
 static void on_calendar_day(GtkCalendar *calendar, gpointer entry) {
     GDateTime *day = gtk_calendar_get_date(calendar);
     char *text = g_date_time_format(day, "%d/%m/%Y");
@@ -246,6 +283,7 @@ static void on_calendar_day(GtkCalendar *calendar, gpointer entry) {
     gtk_popover_popdown(GTK_POPOVER(g_object_get_data(G_OBJECT(calendar), "popover")));
 }
 
+/* Ô ngày: [nút lịch] + tiêu đề + ô nhập; vẫn gõ tay được. [OUT] entry_out nhận ô nhập. */
 static GtkWidget *date_field(const char *title, const char *initial, const char *placeholder, GtkWidget **entry_out) {
     GtkWidget *field = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
     gtk_widget_add_css_class(field, "search-field");
@@ -288,12 +326,16 @@ static GtkWidget *date_field(const char *title, const char *initial, const char 
 
 /* "Ha Noi (HAN)" hoặc "han" -> "HAN". Trả về chuỗi cần g_free. */
 static char *airport_code(const char *text) {
+    /* Có "(" cuối cùng và sau nó đúng 5 ký tự "(XXX)" → lấy 3 ký tự bên trong; ngược lại
+     * coi cả chuỗi (đã bỏ khoảng trắng) là mã người dùng gõ tay. Sau đó viết hoa. */
     const char *open = strrchr(text, '(');
     char *code = (open && strlen(open) == 5) ? g_strndup(open + 1, 3) : g_strstrip(g_strdup(text));
     for (char *p = code; *p; p++) *p = g_ascii_toupper(*p);
     return code;
 }
 
+/* Mã hợp lệ: đúng 3 chữ cái và (nếu đã tải danh sách) có trong bảng mã của server.
+ * Chưa tải được danh sách (server tắt) thì chỉ kiểm tra hình thức, để vẫn thử tìm được. */
 static gboolean valid_airport(App *app, const char *code) {
     if (strlen(code) != 3) return FALSE;
     for (int i = 0; i < 3; i++) if (!g_ascii_isalpha(code[i])) return FALSE;
@@ -303,7 +345,7 @@ static gboolean valid_airport(App *app, const char *code) {
 /* "05/12/2026" hoặc "2026-12-05" -> "2026-12-05" vào @p out. FALSE nếu không phải ngày hợp lệ. */
 static gboolean normalize_date(const char *text, char out[11]) {
     int d = 0, m = 0, y = 0;
-    char tail;
+    char tail;  /* sscanf phải đọc đúng 3 số; có ký tự thừa phía sau thì đọc được 4 → loại */
     if (sscanf(text, "%d/%d/%d%c", &d, &m, &y, &tail) != 3 &&
         sscanf(text, "%d-%d-%d%c", &y, &m, &d, &tail) != 3)
         return FALSE;
@@ -314,6 +356,7 @@ static gboolean normalize_date(const char *text, char out[11]) {
 
 /* Ngày YYYY-MM-DD hợp lệ và nằm trong [hôm nay, hôm nay + 1 năm]. */
 static gboolean valid_date(const char *text, GDateTime *not_before) {
+    /* Nửa đêm giờ Việt Nam của ngày đó, so với nửa đêm hôm nay (not_before). */
     char *iso = g_strdup_printf("%sT00:00:00+07:00", text);
     GDateTime *day = g_date_time_new_from_iso8601(iso, NULL);
     g_free(iso);
@@ -325,6 +368,11 @@ static gboolean valid_date(const char *text, GDateTime *not_before) {
     return ok;
 }
 
+/*
+ * Nút "TÌM CHUYẾN" (hoặc Enter ở ô ngày). Chuẩn hóa dữ liệu form rồi kiểm tra lần lượt,
+ * dừng ở lỗi đầu tiên: điểm đi, điểm đến, khác nhau, ngày đi, ngày về (nếu khứ hồi),
+ * số khách có ghế ≤ 9, em bé ≤ người lớn. Hợp lệ thì chuyển sang trang kết quả.
+ */
 static void on_search_clicked(GtkWidget *widget, gpointer data) {
     (void)widget;
     App *app = data;
@@ -339,6 +387,7 @@ static void on_search_clicked(GtkWidget *widget, gpointer data) {
     int children = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(app->children));
     int infants = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(app->infants));
 
+    /* "Hôm nay" lúc 00:00 giờ máy, để cho phép đặt chuyến trong chính ngày hôm nay. */
     GDateTime *now = g_date_time_new_now_local();
     GDateTime *today = g_date_time_new_local(g_date_time_get_year(now), g_date_time_get_month(now),
                                              g_date_time_get_day_of_month(now), 0, 0, 0);
@@ -348,6 +397,7 @@ static void on_search_clicked(GtkWidget *widget, gpointer data) {
     else if (!valid_airport(app, to)) error = "Điểm đến chưa hợp lệ. Hãy chọn sân bay trong danh sách.";
     else if (strcmp(from, to) == 0) error = "Điểm đi và điểm đến phải khác nhau.";
     else if (!date_ok || !valid_date(date, today)) error = "Ngày đi phải theo dạng DD/MM/YYYY, từ hôm nay đến 1 năm tới.";
+    /* Hai chuỗi YYYY-MM-DD so sánh bằng strcmp đúng như so ngày (cùng độ dài, số đứng đầu). */
     else if (!return_ok || (*return_date && (!valid_date(return_date, today) || strcmp(return_date, date) < 0)))
         error = "Khứ hồi cần ngày về theo dạng DD/MM/YYYY, không trước ngày đi.";
     else if (adults + children > 9) error = "Tối đa 9 hành khách có ghế (người lớn + trẻ em).";
@@ -392,9 +442,12 @@ static void set_trip_mode(App *app, gboolean round_trip) {
     if (round_trip) gtk_widget_grab_focus(app->return_date);
 }
 
+/* Hai nút viên thuốc "Một chiều" / "Khứ hồi". */
 static void on_one_way_clicked(GtkButton *button, gpointer app) { (void)button; set_trip_mode(app, FALSE); }
 static void on_round_trip_clicked(GtkButton *button, gpointer app) { (void)button; set_trip_mode(app, TRUE); }
 
+/* Nút ⇄: đổi chỗ điểm đi và điểm đến. Phải sao chép chữ ô "Từ" trước, vì chuỗi GTK trả
+ * về sẽ bị thay ngay khi ô đó được gán nội dung mới. */
 static void on_swap_clicked(GtkButton *button, gpointer data) {
     (void)button;
     App *app = data;
@@ -404,12 +457,15 @@ static void on_swap_clicked(GtkButton *button, gpointer data) {
     g_free(from);
 }
 
+/* Mã hạng ghế đang chọn trong ô "Hạng ghế" (chuỗi hằng). Vị trí lạ → "economy". */
 const char *home_page_selected_class(App *app) {
     static const char *CLASS_CODES[] = {"economy", "business", "firstClass"};
     guint i = gtk_drop_down_get_selected(GTK_DROP_DOWN(app->flight_class));
     return i < G_N_ELEMENTS(CLASS_CODES) ? CLASS_CODES[i] : "economy";
 }
 
+/* Về trang chủ, cuộn lên đầu (lower của thanh cuộn) và đặt con trỏ vào ô "Từ".
+ * Dùng bởi nút kính lúp trên header, "Sửa tìm kiếm", "Về trang chủ". */
 void home_page_focus_search(App *app) {
     app_show_page(app, PAGE_HOME);
     GtkAdjustment *adj = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(home.scroll));
@@ -417,6 +473,8 @@ void home_page_focus_search(App *app) {
     gtk_widget_grab_focus(app->from);
 }
 
+/* Bấm thẻ điểm đến nổi bật: điền sẵn "Từ"/"Đến" (lưu trong data của nút), cuộn lên form
+ * và đặt con trỏ vào ô ngày để người dùng chỉ còn chọn ngày. */
 static void on_destination_clicked(GtkButton *button, gpointer data) {
     App *app = data;
     gtk_editable_set_text(GTK_EDITABLE(app->from), g_object_get_data(G_OBJECT(button), "from"));
@@ -426,6 +484,7 @@ static void on_destination_clicked(GtkButton *button, gpointer data) {
     app_set_status(app, "Đã điền hành trình. Chọn ngày bay rồi bấm TÌM CHUYẾN.");
 }
 
+/* Nút "TÌM CHUYẾN BAY →" ở phần giới thiệu: tìm ngay với dữ liệu đang có trong form. */
 static void on_show_suggestions(GtkButton *button, gpointer data) {
     on_search_clicked(GTK_WIDGET(button), data);
 }
@@ -453,6 +512,7 @@ static GtkWidget *search_tab(App *app, const char *icon, const char *text, gbool
 }
 
 /* Ô số lượng khách: nhãn + ô số có nút -/+. */
+/* [OUT] out nhận GtkSpinButton (giá trị từ min đến max, bước 1, mặc định value). */
 static GtkWidget *counter(const char *label, const char *hint, int min, int max, int value, GtkWidget **out) {
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     GtkWidget *caption = ui_label(label, "search-option-label");
@@ -468,6 +528,14 @@ static GtkWidget *counter(const char *label, const char *hint, int min, int max,
     return box;
 }
 
+/*
+ * Thẻ tìm kiếm nằm trên ảnh nền:
+ *   hàng tab [MUA VÉ | QUẢN LÝ ĐẶT VÉ | LÀM THỦ TỤC (khóa)]
+ *   hàng chính [Từ] ⇄ [Đến] [Ngày đi] [Ngày về (ẩn)] [TÌM CHUYẾN]
+ *   hàng phụ [Một chiều|Khứ hồi] [Người lớn] [Trẻ em] [Em bé] [Hạng ghế]
+ *   nhãn lỗi
+ * Các ô được lưu vào App (app->from, app->date, ...) để nơi khác đọc được.
+ */
 static GtkWidget *search_card(App *app) {
     GtkWidget *card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     gtk_widget_add_css_class(card, "search-card");
@@ -495,6 +563,7 @@ static GtkWidget *search_card(App *app) {
     GtkWidget *to_field = airport_field("Đến", "Ho Chi Minh City (SGN)", &app->to, &home.to_list, &home.to_empty);
     gtk_box_append(GTK_BOX(form), to_field);
 
+    /* Ngày đi mặc định: ngày mai. */
     GDateTime *now = g_date_time_new_now_local();
     GDateTime *tomorrow = g_date_time_add_days(now, 1);
     g_date_time_unref(now);
@@ -539,6 +608,7 @@ static GtkWidget *search_card(App *app) {
     gtk_box_append(GTK_BOX(trips), home.round_trip);
     gtk_box_append(GTK_BOX(options), trips);
 
+    /* Giới hạn từng ô; ràng buộc giữa các ô (tổng ≤ 9, em bé ≤ người lớn) kiểm tra khi bấm Tìm. */
     gtk_box_append(GTK_BOX(options), counter("Người lớn", "Từ 12 tuổi", 1, 9, 1, &app->adults));
     gtk_box_append(GTK_BOX(options), counter("Trẻ em", "Từ 2 đến 11 tuổi", 0, 8, 0, &app->children));
     gtk_box_append(GTK_BOX(options), counter("Em bé", "Dưới 2 tuổi, ngồi cùng người lớn", 0, 9, 0, &app->infants));
@@ -564,6 +634,11 @@ static GtkWidget *search_card(App *app) {
     return card;
 }
 
+/*
+ * Phần đầu trang cao 610 px, xếp lớp bằng GtkOverlay:
+ *   lớp dưới: video/ảnh nền (hero_media) → lớp phủ tối (scrim) chứa lời chào + thẻ tìm kiếm
+ *   + nút điều khiển trình chiếu (nếu có).
+ */
 static GtkWidget *hero_section(App *app) {
     GtkWidget *hero = gtk_overlay_new();
     gtk_widget_add_css_class(hero, "hero");
@@ -607,6 +682,7 @@ static GtkWidget *large_icon(const char *name) {
     return image;
 }
 
+/* Thẻ dịch vụ: icon tròn ở trên + tiêu đề. Chỉ để trang trí, không bấm được. */
 static GtkWidget *feature_card(const char *icon, const char *title) {
     GtkWidget *card = ui_card("feature-card", 14);
     gtk_widget_set_hexpand(card, TRUE);
@@ -626,6 +702,8 @@ static GtkWidget *feature_card(const char *icon, const char *title) {
     return card;
 }
 
+/* Thẻ điểm đến: ảnh + chú thích. from/to là chữ sẽ điền vào form (dạng "Thành phố (MÃ)"),
+ * from_text/to_text là tên tiếng Việt để hiển thị. Cả thẻ là một nút bấm. */
 static GtkWidget *destination_card(App *app, const char *image, const char *from, const char *to,
                                    const char *from_text, const char *to_text, const char *badge) {
     GtkWidget *button = gtk_button_new();
@@ -653,6 +731,7 @@ static GtkWidget *destination_card(App *app, const char *image, const char *from
     return button;
 }
 
+/* Ô logo hãng bay (ảnh co vừa khung, giữ tỉ lệ). */
 static GtkWidget *partner_logo(const char *image) {
     GtkWidget *card = ui_card("partner-logo", 0);
     gtk_widget_set_hexpand(card, TRUE);
@@ -663,6 +742,7 @@ static GtkWidget *partner_logo(const char *image) {
     return card;
 }
 
+/* Ô "bước đặt vé" trong khối nền tối: icon + tiêu đề. */
 static GtkWidget *about_tile(const char *icon, const char *title) {
     GtkWidget *tile = ui_card("about-tile", 10);
     gtk_widget_set_hexpand(tile, TRUE);
@@ -728,6 +808,12 @@ static GtkWidget *footer_section(void) {
     return footer;
 }
 
+/*
+ * Dựng cả trang chủ một lần lúc khởi động, xếp dọc trong một vùng cuộn:
+ *   hero (nền + thẻ tìm kiếm) → dịch vụ → điểm đến nổi bật → giới thiệu → khối nền tối
+ *   "4 bước đặt vé" → logo hãng bay → footer.
+ * Trả về vùng cuộn (lưu vào home.scroll để home_page_focus_search cuộn lên đầu).
+ */
 GtkWidget *home_page_new(App *app) {
     home.scroll = gtk_scrolled_window_new();
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(home.scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);

@@ -94,6 +94,12 @@ static char *copy_text(const char *s) {
 /* Ghi/đọc số nguyên big-endian (thứ tự byte mạng)                            */
 /* ========================================================================= */
 
+/*
+ * Các hàm putN ghi số nguyên N bit vào bộ đệm @p p theo big-endian (byte cao trước),
+ * getN đọc ngược lại. Tự dịch bit thay vì dùng htons/htonl để:
+ *   - có cả bản 64 bit (req_id) mà htonl không có;
+ *   - ghi thẳng vào vị trí lẻ trong header (offset 6, 20...) không lo căn lề bộ nhớ.
+ */
 static void put16(unsigned char *p, uint16_t v) {
     p[0] = (unsigned char)(v >> 8);
     p[1] = (unsigned char)v;
@@ -344,6 +350,11 @@ static int wait_response(NetClient *c, uint64_t id, uint16_t *status, char **bod
 /* API công khai                                                              */
 /* ========================================================================= */
 
+/*
+ * Tạo client cho gateway @p host:@p port. Chưa mở socket (kết nối lười).
+ * seq và next_id bắt đầu từ 1: req_id = 0 dành cho khung không gắn request (PONG, PUSH).
+ * Kết quả: client mới; NULL nếu hết bộ nhớ hoặc (Windows) WSAStartup thất bại.
+ */
 NetClient *net_client_new(const char *host, uint16_t port) {
     NetClient *c = calloc(1, sizeof *c);
     if (!c) return NULL;
@@ -369,6 +380,8 @@ NetClient *net_client_new(const char *host, uint16_t port) {
     return c;
 }
 
+/* Đóng socket, dọn Winsock (Windows), hủy mutex và giải phóng client. NULL thì bỏ qua.
+ * Chỉ gọi sau khi worker thread đã dừng (net_worker_stop), vì không còn ai dùng socket. */
 void net_client_free(NetClient *c) {
     if (!c) return;
     disconnect_client(c);
@@ -389,6 +402,14 @@ static void notify_resumed(NetClient *c) {
     if (c->push_handler) c->push_handler(LOCAL_SESSION_RESUMED, "{}", c->push_data);
 }
 
+/*
+ * Gửi một request và chờ phản hồi (CHẶN, chỉ gọi trên worker thread).
+ * Đầu vào: type - mã MSG_*; json - payload, không được NULL, tối đa 1 MiB.
+ * Kết quả: NetReply, hoặc .error != NULL (lỗi tham số / không nối được / mất kết nối),
+ *          hoặc .status + .body do server trả về. Người gọi giải phóng bằng net_reply_clear.
+ * Gồm hai bước: (1) nếu kết nối mới mà đang có phiên thì gửi AUTH_RESUME trước;
+ *               (2) gửi request thật rồi chờ RESPONSE cùng req_id.
+ */
 NetReply net_client_request(NetClient *c, uint16_t type, const char *json) {
     NetReply reply = {0};
     if (!c || !json || strlen(json) > MAX_PAYLOAD) {
@@ -461,12 +482,20 @@ network_error:
     return reply;
 }
 
+/* Đăng ký hàm nhận PUSH; request.c gọi một lần lúc khởi động worker (trước khi có kết nối). */
 void net_client_set_push_handler(NetClient *c, NetPushHandler handler, void *data) {
     if (!c) return;
     c->push_handler = handler;
     c->push_data = data;
 }
 
+/*
+ * Việc làm lúc rảnh của worker (gọi mỗi ~100 ms khi hàng đợi trống):
+ *   - Mất kết nối + có phiên: thử nối lại bằng MSG_RESUME, không quá một lần mỗi 5 giây
+ *     để không dội server khi nó đang tắt. Chưa đăng nhập thì không nối, chờ request sau.
+ *   - Đang kết nối: dùng select() timeout 0 xem có khung chờ sẵn (PUSH/PING) không;
+ *     có thì đọc một khung và xử lý, không có thì trả về ngay, không chặn.
+ */
 void net_client_poll(NetClient *c) {
     if (!c) return;
 
@@ -519,6 +548,13 @@ void net_client_poll(NetClient *c) {
     free(body);
 }
 
+/*
+ * Ghi nhớ sessionId (gọi trên GTK main thread khi đăng nhập/đăng xuất, nên phải khóa
+ * session_mu vì worker đọc cùng dữ liệu). Phiên mới bật must_resume = 1: request kế tiếp
+ * sẽ gửi AUTH_RESUME trước để chắc chắn kết nối hiện tại gắn đúng phiên này (thừa một lượt
+ * nếu vừa LOGIN trên chính kết nối đó, nhưng vô hại). Nếu request kế tiếp chính là
+ * MSG_RESUME thì bỏ bước gửi thêm, và cờ được xóa khi resume thành công.
+ */
 void net_client_set_session(NetClient *c, const char *session_id) {
     if (!c) return;
     g_mutex_lock(&c->session_mu);
@@ -534,6 +570,7 @@ void net_client_set_session(NetClient *c, const char *session_id) {
     g_mutex_unlock(&c->session_mu);
 }
 
+/* Giải phóng body/error của NetReply (cả hai cấp phát bằng malloc). */
 void net_reply_clear(NetReply *reply) {
     if (!reply) return;
     free(reply->body);

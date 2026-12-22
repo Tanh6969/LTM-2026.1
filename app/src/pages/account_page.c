@@ -1,15 +1,23 @@
 /**
  * @file account_page.c
  * @brief Trang tài khoản (Đức Hiếu): xem/sửa hồ sơ, đổi mật khẩu.
+ *
+ * Ba request, đều cần đã đăng nhập (server nhận diện người dùng theo phiên của kết nối):
+ *   MSG_PROFILE          {}                               → hồ sơ, điền vào form khi mở trang
+ *   MSG_UPDATE_PROFILE   {firstName, lastName, ...}       → hồ sơ sau khi lưu
+ *   MSG_CHANGE_PASSWORD  {oldPassword, newPassword}
+ * Trang không tự kiểm tra định dạng: server kiểm tra và trả mã lỗi (INVALID_PROFILE...),
+ * fmt_reply_error dịch sang tiếng Việt và hiện ở nhãn lỗi đầu trang.
  */
-#include "pages/account_page.h"
+#include "pages/account_page.h"  /* account_page_new, account_page_open; kéo theo core/app.h */
 
-#include "net/protocol.h"
-#include "net/request.h"
-#include "ui/widgets.h"
-#include "util/format.h"
-#include "util/json_util.h"
+#include "net/protocol.h"        /* MSG_PROFILE, MSG_UPDATE_PROFILE, MSG_CHANGE_PASSWORD */
+#include "net/request.h"         /* net_request */
+#include "ui/widgets.h"          /* ui_card, ui_label, ui_field, ui_button */
+#include "util/format.h"         /* fmt_reply_error */
+#include "util/json_util.h"      /* json_begin/add_str/finish, json_parse_object, json_str */
 
+/* Widget của trang tài khoản (acc = account). error/notice: nhãn lỗi (đỏ) / thành công (xanh). */
 static struct {
     GtkWidget *error, *notice;
     GtkWidget *first, *last, *phone, *birth, *gender, *id_number, *address;
@@ -19,6 +27,10 @@ static struct {
 /* Thứ tự khớp với các mục "Nam", "Nữ", "Khác" của ô chọn giới tính. */
 static const char *GENDER_CODES[] = {"Male", "Female", "Other"};
 
+/*
+ * Hiện kết quả một request ở đầu trang: lỗi → nhãn đỏ (ẩn nhãn xanh); thành công → nhãn
+ * xanh với câu @p success (NULL = ẩn cả hai, dùng khi chỉ tải hồ sơ).
+ */
 static void show_result(App *app, const NetReply *reply, const char *success) {
     if (reply->error || reply->status) {
         char *msg = fmt_reply_error(reply);
@@ -33,6 +45,7 @@ static void show_result(App *app, const NetReply *reply, const char *success) {
     app_set_status(app, success);
 }
 
+/* Nhận hồ sơ (từ MSG_PROFILE hoặc MSG_UPDATE_PROFILE) và điền vào các ô. */
 static void on_profile_reply(App *app, const NetReply *reply) {
     show_result(app, reply, NULL);
     if (reply->error || reply->status) return;
@@ -47,17 +60,23 @@ static void on_profile_reply(App *app, const NetReply *reply) {
     gtk_editable_set_text(GTK_EDITABLE(acc.address), json_str(p, "address"));
     const char *gender = json_str(p, "gender");
     guint selected = 2; /* mặc định "Khác" */
+    /* Đổi mã giới tính của server sang vị trí trong ô chọn; mã lạ giữ mặc định "Khác". */
     for (guint i = 0; i < G_N_ELEMENTS(GENDER_CODES); i++)
         if (g_strcmp0(gender, GENDER_CODES[i]) == 0) selected = i;
     gtk_drop_down_set_selected(GTK_DROP_DOWN(acc.gender), selected);
-    g_object_unref(parser);
+    g_object_unref(parser);  /* p != NULL nên chắc chắn parser != NULL. */
 }
 
+/* Sau khi lưu: server trả hồ sơ mới → điền lại form (chuẩn hóa theo server), rồi báo thành công. */
 static void on_profile_saved(App *app, const NetReply *reply) {
     on_profile_reply(app, reply);
     if (!reply->error && !reply->status) show_result(app, reply, "Đã lưu hồ sơ.");
 }
 
+/*
+ * Nút "Tài khoản" trên menu. Chưa đăng nhập thì chuyển sang trang đăng nhập; đã đăng nhập
+ * thì mở trang và tải hồ sơ mới nhất từ server (mỗi lần mở, phòng khi sửa ở máy khác).
+ */
 void account_page_open(GtkButton *button, gpointer data) {
     (void)button;
     App *app = data;
@@ -71,6 +90,7 @@ void account_page_open(GtkButton *button, gpointer data) {
     net_request(app, MSG_PROFILE, g_strdup("{}"), on_profile_reply);
 }
 
+/* "Lưu hồ sơ": gửi nguyên nội dung các ô (server kiểm tra định dạng). data là App*. */
 static void on_save_profile(GtkButton *button, gpointer data) {
     (void)button;
     JsonBuilder *b = json_begin();
@@ -79,12 +99,14 @@ static void on_save_profile(GtkButton *button, gpointer data) {
     json_add_str(b, "phoneNumber", gtk_editable_get_text(GTK_EDITABLE(acc.phone)));
     json_add_str(b, "dateOfBirth", gtk_editable_get_text(GTK_EDITABLE(acc.birth)));
     guint gender = gtk_drop_down_get_selected(GTK_DROP_DOWN(acc.gender));
+    /* Chỉ số ngoài 0..2 (chưa chọn) thì gửi "Other" để không đọc tràn mảng. */
     json_add_str(b, "gender", GENDER_CODES[gender < 3 ? gender : 2]);
     json_add_str(b, "identificationNumber", gtk_editable_get_text(GTK_EDITABLE(acc.id_number)));
     json_add_str(b, "address", gtk_editable_get_text(GTK_EDITABLE(acc.address)));
     net_request(data, MSG_UPDATE_PROFILE, json_finish(b), on_profile_saved);
 }
 
+/* Kết quả đổi mật khẩu; thành công thì xóa hai ô mật khẩu để không còn trên màn hình. */
 static void on_password_reply(App *app, const NetReply *reply) {
     show_result(app, reply, "Đã đổi mật khẩu. Các thiết bị khác đã bị đăng xuất.");
     if (!reply->error && !reply->status) {
@@ -93,6 +115,7 @@ static void on_password_reply(App *app, const NetReply *reply) {
     }
 }
 
+/* "Đổi mật khẩu": gửi mật khẩu cũ + mới; server kiểm tra mật khẩu cũ và độ mạnh mật khẩu mới. */
 static void on_change_password(GtkButton *button, gpointer data) {
     (void)button;
     JsonBuilder *b = json_begin();
@@ -101,6 +124,12 @@ static void on_change_password(GtkButton *button, gpointer data) {
     net_request(data, MSG_CHANGE_PASSWORD, json_finish(b), on_password_reply);
 }
 
+/*
+ * Dựng trang tài khoản một lần lúc khởi động (cột 760 px căn giữa, cuộn dọc):
+ *   tiêu đề → nhãn lỗi/thành công → thẻ hồ sơ (họ, tên, SĐT, ngày sinh, giới tính,
+ *   CCCD, địa chỉ, nút Lưu) → thẻ đổi mật khẩu.
+ * Trả về GtkScrolledWindow bọc ngoài để main.c thêm vào stack.
+ */
 GtkWidget *account_page_new(App *app) {
     GtkWidget *scroll = gtk_scrolled_window_new();
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
