@@ -19,8 +19,16 @@ const (
 	maxPasswordLen = 72
 )
 
+// registerAuth đăng ký các message tài khoản.
+//
+// Có NativeStore (main.go luôn gán) thì dùng bộ handler mới trong native_auth.go: phiên lưu
+// trong bảng Sessions, có AUTH_RESUME, khóa tạm khi sai mật khẩu nhiều lần. Phần còn lại của
+// hàm là bộ handler cũ của Qairlines (token PASETO qua usecase), chỉ chạy khi Native == nil.
 func registerAuth(r *bridge.Router, d Deps) {
-	if d.Native != nil { registerNativeAuth(r,d.Native); return }
+	if d.Native != nil {
+		registerNativeAuth(r, d.Native)
+		return
+	}
 	// AUTH_REGISTER: dang ky tai khoan khach hang. Khach chua dang nhap van goi duoc.
 	r.Handle(bridge.MsgAuthRegister, bridge.AuthNone, func(ctx context.Context, s *bridge.Session, raw json.RawMessage) (any, error) {
 		var req dto.CreateCustomerRequest

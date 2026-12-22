@@ -15,6 +15,24 @@
  * Lọc/sắp xếp làm hoàn toàn ở client: server trả cả danh sách một lần; GtkListBox gọi
  * row_visible (lọc) và row_compare (sắp xếp) cho từng dòng mỗi khi refilter() được gọi,
  * nên đổi bộ lọc không cần gửi request mới.
+ *
+ * Giao tiếp với server (mỗi lần gọi net_request là một khung REQUEST 32 byte gửi qua gateway):
+ *
+ *   MSG_FLIGHT_SEARCH  gửi {departureCity, arrivalCity, flightDate, [returnDate], class,
+ *                           adults, children, infants}
+ *                      nhận {data:[{flightId, flightNumber, airline, departureCity, arrivalCity,
+ *                            departureTime, arrivalTime, durationMinutes, class, basePrice,
+ *                            totalPrice, seatsLeft}]}                -> on_search_reply
+ *   MSG_FLIGHT_COMPARE gửi {class, flightIds:[số, ...]} (2-4 chuyến)
+ *                      nhận {data:[{flightId, airline, ..., economyPrice, businessPrice,
+ *                            firstPrice, checkedBaggageKg, changeFee, cancelFee}]} -> on_compare_reply
+ *
+ * net_request chỉ xếp việc vào hàng đợi rồi trả về ngay (giao diện không bị đứng khi chờ mạng);
+ * luồng mạng gửi/nhận, rồi on_*_reply được gọi lại trên main thread nên sửa widget trực tiếp được.
+ * Phía server: native_flight.go (backend/internal/infra/bridge/handlers).
+ *
+ * Từ trang này sang đặt vé: flightId (chuỗi, do server cấp) được gắn vào nút giá; bấm nút ->
+ * on_choose_flight -> booking_start(id) -> luồng đặt vé gửi SEAT_MAP_GET / BOOKING_CREATE với id đó.
  */
 #include "pages/flights_page.h"     /* flights_page_new, flights_page_search */
 
@@ -36,14 +54,16 @@ static struct {
     GtkWidget *results;      /**< GtkListBox */
     GtkWidget *placeholder;  /**< nhãn khi danh sách rỗng */
     GtkWidget *count;        /**< "6 chuyến bay" */
-    GtkWidget *error;
+    GtkWidget *error;        /**< nhãn lỗi đỏ (lỗi mạng / server trả lỗi), ẩn khi không có lỗi */
     GtkWidget *sort;         /**< GtkDropDown */
-    GtkWidget *time_radios[4];
+    GtkWidget *time_radios[4];  /**< "Tất cả / Sáng / Chiều / Tối", cùng một nhóm radio */
     int time_mode;           /**< TIME_ALL / TIME_MORNING / ... (radio đang chọn) */
-    GtkWidget *min_price, *max_price;
+    GtkWidget *min_price, *max_price;  /**< ngân sách, đơn vị nghìn đồng (so với "price-k") */
     GtkWidget *airlines;     /**< hộp các checkbox hãng */
+    /* compare_button: "So sánh n chuyến đã chọn", chỉ bật khi n = 2..4;
+     * compare_box: nơi vẽ các thẻ so sánh khi có phản hồi FLIGHT_COMPARE. */
     GtkWidget *compare_button, *compare_box;
-    guint compare_selected;
+    guint compare_selected;     /**< số ô "So sánh chuyến này" đang tích */
     GtkWidget *bar_date_caption;  /**< "Chuyến đi" / "Chuyến về" trên thanh hành trình */
     GtkWidget *leg_banner, *leg_text, *leg_change;  /**< dải hướng dẫn khứ hồi + nút đổi chuyến đi */
 
@@ -69,8 +89,15 @@ enum { TIME_ALL, TIME_MORNING, TIME_AFTERNOON, TIME_EVENING };
 /* Lọc và sắp xếp                                                             */
 /* ========================================================================= */
 
-/* Hãng @p airline có đang được tích trong bộ lọc không. Không tìm thấy ô (hãng chưa có
- * trong bộ lọc) thì coi như được hiện. */
+/*
+ * Hãng @p airline có đang được tích trong bộ lọc không. Không tìm thấy ô (hãng chưa có
+ * trong bộ lọc) thì coi như được hiện.
+ *
+ * Tham số: airline - tên hãng gắn trên dòng kết quả.
+ * Kết quả: TRUE nếu được hiện.
+ * Mỗi ô tích mang tên hãng trong dữ liệu "airline" (gắn ở add_airline_filter), nên chỉ cần
+ * duyệt con của hộp fp.airlines và so chuỗi.
+ */
 static gboolean airline_checked(const char *airline) {
     for (GtkWidget *c = gtk_widget_get_first_child(fp.airlines); c; c = gtk_widget_get_next_sibling(c))
         if (g_strcmp0(g_object_get_data(G_OBJECT(c), "airline"), airline) == 0)
@@ -79,7 +106,9 @@ static gboolean airline_checked(const char *airline) {
 }
 
 /* Hàm lọc của GtkListBox: TRUE = hiện dòng. Dòng phải thỏa CẢ BA điều kiện: giá trong
- * khoảng ngân sách (nghìn đồng), hãng đang tích, giờ khởi hành thuộc khung đang chọn. */
+ * khoảng ngân sách (nghìn đồng), hãng đang tích, giờ khởi hành thuộc khung đang chọn.
+ * GtkListBox tự gọi hàm này cho từng dòng (sau gtk_list_box_invalidate_filter); dòng bị
+ * lọc chỉ bị ẩn, không bị xóa, nên nới bộ lọc là hiện lại ngay. data không dùng. */
 static gboolean row_visible(GtkListBoxRow *row, gpointer data) {
     (void)data;
     int price_k = ROW_INT(row, "price-k");
@@ -144,8 +173,16 @@ static void on_compare_toggled(GtkCheckButton *check, gpointer data) {
     update_compare_button();
 }
 
-/* Nhận MSG_FLIGHT_COMPARE: {data:[chuyến, ...]} → mỗi chuyến một thẻ đặt cạnh nhau, gồm
- * giờ, thời lượng, giá ba hạng ghế, hành lý và phí đổi/hủy. */
+/*
+ * Nhận MSG_FLIGHT_COMPARE: {data:[chuyến, ...]} → mỗi chuyến một thẻ đặt cạnh nhau, gồm
+ * giờ, thời lượng, giá ba hạng ghế, hành lý và phí đổi/hủy.
+ *
+ * Tham số: reply - phản hồi đã được luồng mạng nhận và đưa về main thread:
+ *            reply->error  : khác NULL khi lỗi mạng (khi đó không có status/body);
+ *            reply->status : mã kết quả của server (0 = thành công, vd 400 khi flightIds sai);
+ *            reply->body   : payload JSON.
+ * Hành lý, phí đổi/hủy là của hạng ghế đang tìm (server lọc theo "class" trong request).
+ */
 static void on_compare_reply(App *app, const NetReply *reply) {
     (void)app;
     ui_clear_box(fp.compare_box);
@@ -155,6 +192,7 @@ static void on_compare_reply(App *app, const NetReply *reply) {
         g_free(msg);
         return;
     }
+    /* parser sở hữu toàn bộ cây JSON: obj, items, f bên dưới chỉ hợp lệ tới g_object_unref cuối hàm. */
     JsonParser *parser = NULL;
     JsonObject *obj = json_parse_object(reply->body, &parser);
     JsonArray *items = json_arr(obj, "data");
@@ -200,7 +238,10 @@ static void on_compare_reply(App *app, const NetReply *reply) {
 
 /* Bấm "So sánh": gom flightId của các dòng đang tích thành mảng số rồi gửi
  * MSG_FLIGHT_COMPARE {class, flightIds:[...]}. Duyệt con của GtkListBox; dòng nào không
- * gắn "compare-check" (vd. placeholder) thì bỏ qua. */
+ * gắn "compare-check" (vd. placeholder) thì bỏ qua.
+ * flightId lưu trên dòng là chuỗi ("979") nhưng phải gửi dạng SỐ: server giải mã flightIds
+ * thành []int64, mảng chuỗi sẽ bị từ chối (400). Vì vậy đổi bằng g_ascii_strtoll.
+ * Dòng đang bị bộ lọc ẩn mà vẫn tích thì vẫn được tính. */
 static void on_compare_clicked(GtkButton *button, gpointer data) {
     (void)button;
     App *app = data;
@@ -225,8 +266,16 @@ static void on_compare_clicked(GtkButton *button, gpointer data) {
 
 static void search_leg(App *app);  /* định nghĩa ở dưới; on_choose_flight cần gọi trước */
 
-/* Bấm nút giá trên một chuyến: một chiều → đặt vé ngay; khứ hồi lượt 1 → nhớ chuyến đi và
- * tìm chiều về; khứ hồi lượt 2 → đặt vé với cả hai chuyến. */
+/*
+ * Bấm nút giá trên một chuyến: một chiều → đặt vé ngay; khứ hồi lượt 1 → nhớ chuyến đi và
+ * tìm chiều về; khứ hồi lượt 2 → đặt vé với cả hai chuyến.
+ *
+ * Tham số: button - nút giá; mang dữ liệu "flight-id" (và "arrival", "summary" ở lượt 1)
+ *                   gắn trong add_flight_row.
+ *          data   - App*.
+ * booking_start chép id vào bản nháp đơn (g_booking) và gửi SEAT_MAP_GET cho từng chặng;
+ * từ đây trang đặt vé dùng id này cho mọi request.
+ */
 static void on_choose_flight(GtkButton *button, gpointer data) {
     App *app = data;
     const char *id = g_object_get_data(G_OBJECT(button), "flight-id");
@@ -284,6 +333,13 @@ static GtkWidget *time_block(const char *time, const char *code) {
  *    HAN                       SGN      │ 1.850.000 VND  │
  *   • Thời gian bay dự kiến: 2 giờ 5 phút   • Số hiệu: VN201      └────────────────┘
  *   Vietnam Airlines · Rẻ nhất                                    ☐ So sánh
+ *
+ * Tham số: app    - App* (đọc hạng ghế của lần tìm, truyền cho callback nút giá).
+ *          f      - một phần tử của mảng "data" trong phản hồi FLIGHT_SEARCH; chỉ đọc
+ *                   trong hàm này (thuộc parser của on_search_reply), mọi chuỗi cần giữ lâu
+ *                   đều được g_strdup ra.
+ *          badges - các nhãn nổi bật ngăn cách bằng '|', vd "Rẻ nhất|Nhanh nhất|"; NULL/"" = không có.
+ * Kết quả: thêm một GtkListBoxRow vào fp.results.
  */
 static void add_flight_row(App *app, JsonObject *f, const char *badges) {
     const char *id = json_str(f, "flightId");
@@ -339,7 +395,8 @@ static void add_flight_row(App *app, JsonObject *f, const char *badges) {
     gtk_box_append(GTK_BOX(info), tags);
     gtk_box_append(GTK_BOX(layout), info);
 
-    /* ---- Bên phải: nút giá (bấm để đặt) + so sánh ---- */
+    /* ---- Bên phải: nút giá (bấm để đặt) + so sánh ----
+     * GtkOverlay đặt nhãn "Còn n ghế" nổi lên góc phải trên của nút giá. */
     GtkWidget *actions = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     gtk_widget_set_valign(actions, GTK_ALIGN_CENTER);
     gtk_widget_set_size_request(actions, 190, -1);
@@ -435,8 +492,16 @@ static void add_airline_filter(const char *airline) {
     gtk_box_append(GTK_BOX(fp.airlines), check);
 }
 
-/* Nhận MSG_FLIGHT_SEARCH: {data:[chuyến, ...]}. Gắn nhãn nổi bật, thêm từng dòng, cập nhật
- * số chuyến và bộ lọc hãng, rồi lọc/sắp xếp theo cài đặt hiện tại. */
+/*
+ * Nhận MSG_FLIGHT_SEARCH: {data:[chuyến, ...]}. Gắn nhãn nổi bật, thêm từng dòng, cập nhật
+ * số chuyến và bộ lọc hãng, rồi lọc/sắp xếp theo cài đặt hiện tại.
+ *
+ * Tham số: reply - phản hồi (error = lỗi mạng, status = mã lỗi server, body = JSON).
+ * Lỗi thường gặp: status 400 với message là tên trường sai ("flightDate", "arrivalCity"...).
+ * fmt_reply_error tra bảng dịch trong util/format.c; mã chưa có trong bảng (như các tên trường
+ * này) thì hiện nguyên mã trên nhãn lỗi.
+ * Danh sách cũ đã bị xóa ở search_leg lúc gửi, nên ở đây chỉ việc thêm dòng mới.
+ */
 static void on_search_reply(App *app, const NetReply *reply) {
     if (reply->error || reply->status) {
         char *msg = fmt_reply_error(reply);
@@ -451,7 +516,10 @@ static void on_search_reply(App *app, const NetReply *reply) {
     JsonArray *items = json_arr(obj, "data");
     guint count = items ? json_array_get_length(items) : 0;
 
-    /* Khứ hồi: bỏ qua phản hồi của lượt cũ (vd danh sách chiều đi về muộn khi đã sang lượt chiều về). */
+    /* Khứ hồi: bỏ qua phản hồi của lượt cũ (vd danh sách chiều đi về muộn khi đã sang lượt chiều về).
+     * Xảy ra khi người dùng chuyển lượt (chọn chuyến đi, hoặc bấm "Đổi chuyến đi") lúc request
+     * trước chưa có phản hồi: phản hồi đó vẫn tới sau. Nhận ra bằng sân bay đi của chuyến đầu
+     * tiên: lượt đi phải bắt đầu từ fp.trip.from, lượt về từ fp.trip.to. */
     const char *expect_from = fp.trip.leg == 1 ? fp.trip.to : fp.trip.from;
     if (count > 0 && g_strcmp0(json_str(json_array_get_object_element(items, 0), "departureCity"), expect_from) != 0) {
         if (parser) g_object_unref(parser);
@@ -522,7 +590,13 @@ static void update_leg_banner(void) {
     g_free(text);
 }
 
-/* Gửi FLIGHT_SEARCH cho lượt hiện tại (fp.trip.leg) và cập nhật thanh hành trình. */
+/*
+ * Gửi FLIGHT_SEARCH cho lượt hiện tại (fp.trip.leg) và cập nhật thanh hành trình.
+ *
+ * Lượt 0 (chuyến đi): from -> to, ngày đi. Lượt 1 (chuyến về): đảo from/to, ngày về.
+ * Thứ tự: cập nhật thanh hành trình -> xóa kết quả cũ, hiện "Đang tìm..." -> chuyển sang trang
+ * kết quả -> gửi request. Phản hồi về on_search_reply.
+ */
 static void search_leg(App *app) {
     gboolean back = fp.trip.leg == 1;
     const char *from = back ? fp.trip.to : fp.trip.from;
@@ -627,7 +701,13 @@ static void on_reset_filters(GtkButton *button, gpointer data) {
     refilter();
 }
 
-/* Thẻ "Bộ lọc" bên trái, giống FlightSideFilter của web. */
+/*
+ * Thẻ "Bộ lọc" bên trái, giống FlightSideFilter của web, từ trên xuống:
+ *   Sắp xếp theo (dropdown) | Giờ khởi hành (4 radio) | Ngân sách (2 ô số) | Hãng bay (ô tích,
+ *   dựng sau từ kết quả) | nút "Thiết lập lại".
+ * Mọi điều khiển đều nối tín hiệu tới refilter: đổi bộ lọc không gửi request nào.
+ * Kết quả: widget thẻ bộ lọc; các điều khiển được lưu vào fp.* để hàm lọc đọc.
+ */
 static GtkWidget *filter_sidebar(void) {
     GtkWidget *side = ui_card("filter-card", 12);
     gtk_widget_set_size_request(side, 260, -1);
