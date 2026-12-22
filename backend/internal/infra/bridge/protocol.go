@@ -1,48 +1,70 @@
-// Package bridge la tang giao tiep cua Go voi netcore (C) qua kenh noi bo ("bridge").
+// Package bridge là tầng giao tiếp của Go với netcore (C) qua kênh nội bộ ("bridge").
 //
-// netcore lo moi thu ve duong truyen (TCP, WebSocket, CRC, gui lai, heartbeat...) roi chuyen
-// tung yeu cau nghiep vu sang day. Package nay thay cho tang HTTP (Gin) cua Qairlines:
-// nhan khung, tim handler theo loai thong diep, goi usecase, tra khung phan hoi.
-// Dac ta day du: docs/BRIDGE-PROTOCOL.md.
+// Vị trí trong hệ thống:
+//
+//	app GTK ──TCP :9000──> bridge_gateway (C) ──TCP :9100──> [ package bridge (Go) ] ──> usecase ──> PostgreSQL
+//	          khung 32 byte, CRC-32               khung bridge 24 byte
+//
+// netcore lo mọi thứ về đường truyền với client (TCP, CRC, PING/PONG, giới hạn một yêu cầu
+// đang chờ mỗi client...) rồi chuyển từng yêu cầu nghiệp vụ sang đây. Package này thay cho
+// tầng HTTP (Gin) của Qairlines: nhận khung, tìm handler theo loại thông điệp, gọi usecase,
+// trả khung phản hồi.
+//
+// Các file trong package:
+//   - protocol.go : định dạng khung 24 byte, hàm đọc/ghi khung trên luồng byte TCP (file này).
+//   - types.go    : bảng mã loại thông điệp (MsgType) và mã kết quả (Status...).
+//   - server.go   : server TCP: accept kết nối từ gateway, đọc khung, điều phối, gửi phản hồi/push.
+//   - session.go  : trạng thái đăng nhập của từng client (theo conn_id).
+//   - router.go   : bảng MsgType -> handler, mức quyền, đổi lỗi Go thành mã kết quả.
+//   - logger.go   : ghi log từng khung IN/OUT/SYS, che dữ liệu nhạy cảm.
+//
+// Đặc tả đầy đủ: docs/BRIDGE-PROTOCOL.md.
 package bridge
 
 import (
-	"encoding/binary"
-	"errors"
-	"io"
+	"encoding/binary" // binary.BigEndian.Uint16/32/64, PutUint16/32/64: đọc/ghi số nguyên theo thứ tự byte mạng.
+	"errors"          // errors.New tạo lỗi giao thức, errors.Is phân biệt EOF.
+	"io"              // io.Reader/io.Writer, io.ReadFull đọc đủ n byte, io.EOF, io.ErrUnexpectedEOF.
 )
 
 const (
-	// Magic dau moi khung: 0x4C54 = "LT".
+	// Magic đầu mỗi khung: 0x4C54 = "LT". Đọc sai magic nghĩa là luồng byte đã lệch
+	// (đọc nhầm giữa khung) hoặc bên kia không nói giao thức này: không thể đồng bộ lại, phải đóng.
 	Magic uint16 = 0x4C54
-	// Version cua giao thuc noi bo.
+	// Version của giao thức nội bộ. Đổi định dạng header thì tăng số này để hai bên phát hiện lệch phiên bản.
 	Version uint8 = 1
-	// HeaderSize la kich thuoc co dinh cua phan dau khung (byte).
+	// HeaderSize là kích thước cố định của phần đầu khung (byte). Cố định nên luôn đọc header
+	// bằng đúng một lần ReadFull rồi mới biết payload dài bao nhiêu.
 	HeaderSize = 24
-	// MaxPayload gioi han phan du lieu mot khung (1 MiB) de tranh cap phat bo nho theo y client.
+	// MaxPayload giới hạn phần dữ liệu một khung (1 MiB). Length do bên gửi khai, nếu không chặn
+	// thì một khung khai 4 GB sẽ làm Go cấp phát bộ nhớ theo ý bên gửi.
 	MaxPayload = 1 << 20
 )
 
+// Các lỗi giao thức. Gặp một trong ba lỗi này thì luồng byte không còn tin được, server đóng kết nối.
 var (
 	ErrBadMagic        = errors.New("bridge: sai magic, khung khong hop le")
 	ErrBadVersion      = errors.New("bridge: phien ban giao thuc khong ho tro")
 	ErrPayloadTooLarge = errors.New("bridge: payload vuot qua gioi han")
 )
 
-// Kind phan biet vai tro cua khung tren kenh noi bo.
+// Kind phân biệt vai trò của khung trên kênh nội bộ (byte thứ 3 của header).
+// Khác với MsgType (loại nghiệp vụ, vd FLIGHT_SEARCH): Kind cho biết khung là yêu cầu,
+// phản hồi, tin đẩy hay sự kiện kết nối.
 type Kind uint8
 
 const (
-	KindRequest   Kind = 1 // C -> Go: yeu cau nghiep vu cua mot client
-	KindResponse  Kind = 2 // Go -> C: phan hoi cho mot Request (cung conn_id, req_id)
-	KindPush      Kind = 3 // Go -> C: tin day chu dong; conn_id = 0 la gui cho moi ket noi
-	KindConnOpen  Kind = 4 // C -> Go: co client moi, payload JSON {"remote","transport"}
-	KindConnClose Kind = 5 // C -> Go: client da ngat
-	KindPing      Kind = 6 // hai chieu: kiem tra kenh con song
-	KindPong      Kind = 7 // tra loi Ping, giu nguyen payload
-	KindKick      Kind = 8 // Go -> C: yeu cau dong ket noi conn_id
+	KindRequest   Kind = 1 // C -> Go: yêu cầu nghiệp vụ của một client
+	KindResponse  Kind = 2 // Go -> C: phản hồi cho một Request (cùng conn_id, req_id)
+	KindPush      Kind = 3 // Go -> C: tin đẩy chủ động, không có req_id (vd SEAT_MAP_CHANGED)
+	KindConnOpen  Kind = 4 // C -> Go: có client mới, payload JSON {"remote","transport"}
+	KindConnClose Kind = 5 // C -> Go: client đã ngắt, Go xóa phiên của conn_id đó
+	KindPing      Kind = 6 // hai chiều: kiểm tra kênh còn sống (hiện chỉ tools/bridge_cli gửi)
+	KindPong      Kind = 7 // trả lời Ping, giữ nguyên payload
+	KindKick      Kind = 8 // Go -> C: yêu cầu gateway đóng kết nối conn_id
 )
 
+// String trả tên của Kind để in log, vd KindPush -> "PUSH".
 func (k Kind) String() string {
 	switch k {
 	case KindRequest:
@@ -65,16 +87,21 @@ func (k Kind) String() string {
 	return "UNKNOWN"
 }
 
-// Header la phan dau 24 byte cua moi khung (big-endian):
+// Header là phần đầu 24 byte của mọi khung, mọi số đều big-endian (thứ tự byte mạng,
+// cùng quy ước với htons/htonl phía C):
 //
-//	0  magic   u16
-//	2  version u8
-//	3  kind    u8
-//	4  type    u16   loai thong diep nghiep vu
-//	6  status  u16   ma ket qua (chi co nghia trong Response)
-//	8  conn_id u32   ket noi cua client phia netcore
-//	12 req_id  u64   so yeu cau do client sinh, tra lai nguyen ven
-//	20 length  u32   so byte payload
+//	offset  trường   kiểu
+//	0       magic    u16   luôn 0x4C54
+//	2       version  u8    luôn 1
+//	3       kind     u8    Kind ở trên
+//	4       type     u16   loại thông điệp nghiệp vụ (MsgType)
+//	6       status   u16   mã kết quả (chỉ có nghĩa trong Response)
+//	8       conn_id  u32   kết nối của client phía netcore (gateway tự đánh số)
+//	12      req_id   u64   số yêu cầu do client sinh, trả lại nguyên vẹn
+//	20      length   u32   số byte payload ngay sau header
+//
+// Magic và version không nằm trong struct: chúng cố định, ReadFrame kiểm tra rồi bỏ,
+// EncodeFrame tự ghi vào.
 type Header struct {
 	Kind   Kind
 	Type   MsgType
@@ -84,20 +111,32 @@ type Header struct {
 	Length uint32
 }
 
-// Frame la mot khung hoan chinh: Header + Payload (JSON UTF-8).
+// Frame là một khung hoàn chỉnh: Header + Payload (JSON UTF-8; riêng MAIL_SEND là văn bản thư).
 type Frame struct {
 	Header
 	Payload []byte
 }
 
-// ReadFrame doc dung mot khung tu luong byte. TCP khong giu ranh gioi goi tin nen
-// phai doc du header roi doc du Length byte; io.ReadFull lap cho den khi du.
-// Tra io.EOF neu luong dong ngay tai ranh gioi khung, io.ErrUnexpectedEOF neu dong giua chung.
+// ReadFrame đọc đúng một khung từ luồng byte.
+//
+// TCP là luồng byte, không giữ ranh giới gói tin: một lần Read có thể trả nửa header, hoặc
+// header của khung này dính với đầu khung sau. Vì vậy phải đọc đủ HeaderSize byte, giải mã
+// Length, rồi đọc tiếp đủ Length byte; io.ReadFull tự lặp Read cho tới khi đủ.
+//
+// Tham số:
+//
+//	r : nguồn byte (net.Conn hoặc bufio.Reader bọc net.Conn).
+//
+// Trả về: khung đã giải mã, hoặc lỗi:
+//   - io.EOF nếu luồng đóng đúng tại ranh giới khung (bên kia đóng bình thường);
+//   - io.ErrUnexpectedEOF nếu đóng giữa chừng một khung;
+//   - ErrBadMagic, ErrBadVersion, ErrPayloadTooLarge nếu header sai.
 func ReadFrame(r io.Reader) (*Frame, error) {
 	var hdr [HeaderSize]byte
 	if _, err := io.ReadFull(r, hdr[:]); err != nil {
 		return nil, err
 	}
+	// Kiểm magic/version trước khi tin các trường còn lại.
 	if binary.BigEndian.Uint16(hdr[0:2]) != Magic {
 		return nil, ErrBadMagic
 	}
@@ -113,12 +152,15 @@ func ReadFrame(r io.Reader) (*Frame, error) {
 		ReqID:  binary.BigEndian.Uint64(hdr[12:20]),
 		Length: binary.BigEndian.Uint32(hdr[20:24]),
 	}}
+	// Chặn trước khi make(): Length do bên gửi khai, không được để nó quyết định cấp phát bao nhiêu.
 	if f.Length > MaxPayload {
 		return nil, ErrPayloadTooLarge
 	}
 	if f.Length > 0 {
 		f.Payload = make([]byte, f.Length)
 		if _, err := io.ReadFull(r, f.Payload); err != nil {
+			// Đã có header mà hết dữ liệu: đây là đóng giữa khung, không phải đóng bình thường.
+			// (ReadFull chỉ trả io.EOF khi chưa đọc được byte nào của payload.)
 			if errors.Is(err, io.EOF) {
 				err = io.ErrUnexpectedEOF
 			}
@@ -128,8 +170,16 @@ func ReadFrame(r io.Reader) (*Frame, error) {
 	return f, nil
 }
 
-// EncodeFrame ghep header + payload thanh mot buffer de ghi bang mot lan Write.
-// Length trong header luon lay theo len(Payload).
+// EncodeFrame ghép header + payload thành một buffer liền để ghi bằng một lần Write.
+// Ghi một lần (thay vì ghi header rồi ghi payload) giúp khung không bị khung của goroutine
+// khác chen vào giữa, miễn là người gọi giữ khóa ghi (xem bridgeConn.send).
+//
+// Tham số:
+//
+//	f : khung cần mã hóa. Trường Length trong f bị bỏ qua: luôn lấy theo len(f.Payload),
+//	    để header không bao giờ khai sai độ dài.
+//
+// Trả về: buffer HeaderSize+len(Payload) byte, hoặc ErrPayloadTooLarge.
 func EncodeFrame(f *Frame) ([]byte, error) {
 	if len(f.Payload) > MaxPayload {
 		return nil, ErrPayloadTooLarge
@@ -147,7 +197,13 @@ func EncodeFrame(f *Frame) ([]byte, error) {
 	return buf, nil
 }
 
-// WriteFrame ma hoa va ghi mot khung. Goi tu nhieu goroutine phai tu khoa (xem bridgeConn.send).
+// WriteFrame mã hóa và ghi một khung lên w.
+//
+// Hàm không tự khóa: nếu nhiều goroutine cùng ghi lên một kết nối thì người gọi phải khóa
+// (server dùng bridgeConn.send). Dùng trực tiếp được khi chỉ một goroutine dùng kết nối,
+// vd email_outbox.go gửi MAIL_SEND sang mail_server.
+//
+// Trả về: lỗi mã hóa (payload quá lớn) hoặc lỗi ghi socket.
 func WriteFrame(w io.Writer, f *Frame) error {
 	buf, err := EncodeFrame(f)
 	if err != nil {

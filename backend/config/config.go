@@ -18,7 +18,7 @@ type Config struct {
 	// Kenh noi bo giua netcore (C) va Go. Xem docs/BRIDGE-PROTOCOL.md.
 	BridgeNetwork string `mapstructure:"BRIDGE_NETWORK"` // "tcp" hoac "unix"
 	BridgeAddress string `mapstructure:"BRIDGE_ADDRESS"` // vd ":9100" hoac "/tmp/ltm-bridge.sock"
-	BridgeLogPath string `mapstructure:"BRIDGE_LOG_PATH"`
+	BridgeLogPath string `mapstructure:"BRIDGE_LOG_PATH"` // file log khung; mac dinh logs/bridge.log
 
 	// Dia chi cua netcore/bin/mail_server, vd "127.0.0.1:9200". Rong = khong gui email.
 	MailerAddress string `mapstructure:"MAILER_ADDRESS"`
@@ -40,6 +40,7 @@ func LoadConfig(path string) (config Config, err error) {
 	}
 	viper.SetDefault("BRIDGE_NETWORK", "tcp")
 	viper.SetDefault("BRIDGE_ADDRESS", ":9100")
+	// Netcore ket noi den cong nay; log bridge theo doi request/response tren kenh noi bo.
 	viper.SetDefault("BRIDGE_LOG_PATH", "logs/bridge.log")
 	viper.SetDefault("ACCESS_TOKEN_DURATION", "24h")
 	viper.SetDefault("APP_ENV", "development")

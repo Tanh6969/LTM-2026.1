@@ -1,3 +1,5 @@
+// Package logger cau hinh log chung cua backend. Log khung netcore-Go duoc ghi rieng
+// boi internal/infra/bridge.TextLogger.
 package logger
 
 import (
@@ -19,6 +21,7 @@ type contextKey string
 
 const TraceIdKey contextKey = "trace_id"
 
+// LoggerConfig gom muc log, dich ghi va chinh sach xoay file khi chay production.
 type LoggerConfig struct {
 	Level      string
 	Filename   string
@@ -31,6 +34,7 @@ type LoggerConfig struct {
 
 var writer io.Writer
 
+// NewLogger tao zerolog logger: development in JSON de doc, production ghi file co xoay.
 func NewLogger(config LoggerConfig) *zerolog.Logger {
 	zerolog.TimeFieldFormat = time.RFC3339
 	lvl, err := zerolog.ParseLevel(config.Level)
@@ -58,7 +62,7 @@ func NewLogger(config LoggerConfig) *zerolog.Logger {
 	return &logger
 }
 
-// Overwrite Writer allows to set a custom writer for the logger.
+// PrettyJSONWriter dinh dang lai JSON tren nhieu dong cho de doc khi phat trien.
 type PrettyJSONWriter struct {
 	Writer io.Writer
 }
