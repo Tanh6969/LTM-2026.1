@@ -117,8 +117,6 @@ const char *fmt_passenger_type(const char *t) {
  * Takeoff và Landing gộp chung là "Đang bay" vì với hành khách không cần phân biệt.
  */
 const char *fmt_flight_status(const char *s) {
-    if (g_strcmp0(s, "Delayed") == 0) return "Bị trễ";
-    if (g_strcmp0(s, "Cancelled") == 0) return "Chuyến bị hủy";
     if (g_strcmp0(s, "Boarding") == 0) return "Đang lên máy bay";
     if (g_strcmp0(s, "Takeoff") == 0 || g_strcmp0(s, "Landing") == 0) return "Đang bay";
     if (g_strcmp0(s, "Landed") == 0) return "Đã hạ cánh";
@@ -159,7 +157,7 @@ static const struct { const char *code; const char *text; } ERRORS[] = {
     {"authentication required", "Bạn cần đăng nhập để dùng chức năng này."},
     /* đặt vé */
     {"FLIGHT_NOT_FOUND", "Không tìm thấy chuyến bay. Hãy tìm lại chuyến khác."},
-    {"FLIGHT_CLOSED", "Chuyến bay đã khởi hành hoặc bị hủy, không thể đặt vé."},
+    {"FLIGHT_CLOSED", "Chuyến bay đã khởi hành, không thể đặt vé."},
     {"RETURN_FLIGHT_NOT_FOUND", "Không tìm thấy chuyến chiều về hoặc chuyến này không bán hạng vé đã chọn."},
     {"INVALID_RETURN_FLIGHT", "Chuyến chiều về không hợp lệ: phải bay ngược hành trình và cất cánh sau khi chuyến đi hạ cánh."},
     {"INVALID_CLASS", "Hạng ghế không hợp lệ."},
@@ -172,13 +170,6 @@ static const struct { const char *code; const char *text; } ERRORS[] = {
     {"BOOKING_NOT_CONFIRMED", "Đơn này chưa thanh toán, đã hết hạn hoặc đã hủy."},
     {"TICKET_RESEND_TOO_SOON", "Vé vừa được gửi lại. Vui lòng chờ 1 phút rồi thử lại."},
     {"FLIGHT_DEPARTED", "Chuyến bay đã khởi hành nên không thực hiện được."},
-    /* quản trị chuyến bay */
-    {"FORBIDDEN", "Chỉ tài khoản quản trị được dùng chức năng này."},
-    {"admin privileges required", "Chỉ tài khoản quản trị được dùng chức năng này."},
-    {"FLIGHT_ALREADY_CANCELLED", "Chuyến bay này đã bị hủy trước đó."},
-    {"INVALID_DELAY", "Số phút trễ phải từ 1 đến 1440."},
-    {"INVALID_NEW_DEPARTURE", "Giờ khởi hành mới phải theo dạng YYYY-MM-DD HH:MM, ở tương lai và khác giờ hiện tại."},
-    {"INVALID_REASON", "Lý do dài quá 300 ký tự."},
     /* thanh toán */
     {"INVALID_CARD", "Số thẻ thử nghiệm không hợp lệ."},
     {"INVALID_WALLET", "Ví điện tử không được hỗ trợ."},

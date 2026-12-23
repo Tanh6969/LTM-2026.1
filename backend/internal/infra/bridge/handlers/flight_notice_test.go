@@ -2,56 +2,21 @@ package handlers
 
 import (
 	"context"
-	"fmt"
-	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"ltm-flight/internal/infra/bridge"
 )
 
-func TestPlanDisruption(t *testing.T) {
-	now := time.Date(2026, 12, 19, 8, 0, 0, 0, ictZone)
-	dep := now.Add(5 * time.Hour)
-	arr := dep.Add(2 * time.Hour)
-
-	d, err := planDisruption(disruptRequest{Action: "delay", DelayMinutes: 90, Reason: "thời tiết"}, "VN1", dep, arr, now)
-	if err != nil || d.Status != "Delayed" || !d.Departure.Equal(dep.Add(90*time.Minute)) || d.Arrival.Sub(d.Departure) != 2*time.Hour {
-		t.Fatalf("delay: %+v %v", d, err)
+func TestStatusNoticeOnlyBoarding(t *testing.T) {
+	dep := time.Now().Add(30 * time.Minute)
+	if title, _, ok := statusNotice("VN1", "Boarding", dep); !ok || title != "Chuyến VN1 sắp khởi hành" {
+		t.Errorf("Boarding phai bao sap khoi hanh: %q %v", title, ok)
 	}
-	if !strings.Contains(d.Message, "14:30 19/12/2026") || !strings.Contains(d.Message, "thời tiết") {
-		t.Fatalf("message: %s", d.Message)
-	}
-	d, err = planDisruption(disruptRequest{Action: "reschedule", NewDeparture: "2026-12-20 06:15"}, "VN1", dep, arr, now)
-	if err != nil || d.Kind != "RESCHEDULED" || d.Arrival.In(ictZone).Format("15:04") != "08:15" {
-		t.Fatalf("reschedule: %+v %v", d, err)
-	}
-	for _, q := range []disruptRequest{
-		{Action: "delay"}, {Action: "delay", DelayMinutes: 1441}, {Action: "nope"},
-		{Action: "reschedule", NewDeparture: "2026-12-18 06:15"}, {Action: "reschedule", NewDeparture: "mai"},
-	} {
-		if _, err := planDisruption(q, "VN1", dep, arr, now); err == nil {
-			t.Errorf("phai tu choi %+v", q)
+	for _, st := range []string{"Takeoff", "Landed", "On Time"} {
+		if _, _, ok := statusNotice("VN1", st, dep); ok {
+			t.Errorf("%s khong duoc bao", st)
 		}
-	}
-}
-
-func TestFormatVND(t *testing.T) {
-	for in, want := range map[int64]string{0: "0", 999: "999", 1000: "1.000", 860000: "860.000", 2100000: "2.100.000"} {
-		if got := formatVND(in); got != want {
-			t.Errorf("%d: %s, muon %s", in, got, want)
-		}
-	}
-}
-
-func TestStatusNoticeSkipsStaleEvents(t *testing.T) {
-	now := time.Now()
-	if _, _, ok := statusNotice("VN1", "Landed", now.Add(-5*time.Hour), now.Add(-3*time.Hour), now); ok {
-		t.Error("chuyen ha canh tu lau khong duoc bao lai")
-	}
-	if _, _, ok := statusNotice("VN1", "Takeoff", now.Add(-time.Minute), now.Add(time.Hour), now); !ok {
-		t.Error("chuyen vua cat canh phai bao")
 	}
 }
 
@@ -86,23 +51,8 @@ func testRef(pnr string) bookingRefRequest {
 	return bookingRefRequest{PNR: pnr, Email: "booking-test@example.com"}
 }
 
-func flightNumber(t *testing.T, n *NativeStore, id int64) (number string) {
-	t.Helper()
-	if err := n.Pool.QueryRow(context.Background(), `SELECT flight_number FROM Flights WHERE flight_id=$1`, id).Scan(&number); err != nil {
-		t.Fatal(err)
-	}
-	return
-}
-
-func adminID(t *testing.T, n *NativeStore) (id int64) {
-	t.Helper()
-	if err := n.Pool.QueryRow(context.Background(), `SELECT user_id FROM Users WHERE role='admin' LIMIT 1`).Scan(&id); err != nil {
-		t.Fatal(err)
-	}
-	return
-}
-
-func TestDisruptNotifiesPassengers(t *testing.T) {
+// Thanh toan xong: thanh vien nhan PUSH ngay va doc lai duoc tu hop thong bao.
+func TestPaymentNotifiesMember(t *testing.T) {
 	n := testStore(t)
 	ctx := context.Background()
 	pushed := make(chan map[string]any, 64)
@@ -112,22 +62,14 @@ func TestDisruptNotifiesPassengers(t *testing.T) {
 		}
 		return 1
 	}
-	uid, flightID, _, pnr := paidBooking(t, n, true)
-	number := flightNumber(t, n, flightID)
-	out, err := n.DisruptFlight(ctx, adminID(t, n), disruptRequest{FlightNumber: strings.ToLower(number), Action: "delay", DelayMinutes: 45})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if out["notified"].(int) < 1 || out["status"] != "Delayed" {
-		t.Fatalf("ket qua: %v", out)
-	}
+	uid, _, _, pnr := paidBooking(t, n, true)
 	deadline := time.After(5 * time.Second)
 	for found := false; !found; {
 		select {
 		case p := <-pushed:
-			found = p["pnr"] == pnr && p["type"] == "DELAYED"
+			found = p["pnr"] == pnr && p["type"] == "BOOKING_CONFIRMED"
 		case <-deadline:
-			t.Fatal("khong nhan duoc push")
+			t.Fatal("khong nhan duoc push thanh toan")
 		}
 	}
 	// Khach offline van doc lai duoc tu DB.
@@ -137,7 +79,7 @@ func TestDisruptNotifiesPassengers(t *testing.T) {
 	}
 	found := false
 	for _, x := range list["data"].([]map[string]any) {
-		found = found || (x["pnr"] == pnr && x["type"] == "DELAYED" && x["isRead"] == false)
+		found = found || (x["pnr"] == pnr && x["type"] == "BOOKING_CONFIRMED" && x["isRead"] == false)
 	}
 	if !found {
 		t.Fatalf("hop thong bao thieu tin: %v", list)
@@ -151,85 +93,6 @@ func TestDisruptNotifiesPassengers(t *testing.T) {
 	}
 	if r, err := n.MarkNotificationsRead(ctx, uid, 0); err != nil || r["unread"].(int) != 0 {
 		t.Fatalf("mark read: %v %v", r, err)
-	}
-	var sms, history int
-	if err := n.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM SmsOutbox s JOIN Bookings b USING(booking_id) WHERE b.pnr=$1 AND s.message LIKE '%tre 45 phut%'),
-		(SELECT count(*) FROM FlightStatusHistory WHERE flight_id=$2 AND new_status='Delayed')`, pnr, flightID).Scan(&sms, &history); err != nil || sms != 1 || history < 1 {
-		t.Fatalf("sms=%d history=%d %v", sms, history, err)
-	}
-}
-
-func TestLookupAndCancelRefund(t *testing.T) {
-	n := testStore(t)
-	ctx := context.Background()
-	_, flightID, seat, pnr := paidBooking(t, n, false)
-	if _, err := n.LookupBooking(ctx, bookingRefRequest{PNR: pnr, Email: "sai@example.com"}); statusOf(err) != bridge.StatusNotFound {
-		t.Fatalf("sai email phai la 404: %v", err)
-	}
-	if b, err := n.LookupBooking(ctx, testRef(strings.ToLower(pnr))); err != nil || b["status"] != "confirmed" {
-		t.Fatalf("lookup: %v %v", b, err)
-	}
-	quote, err := n.CancelBooking(ctx, bookingCancelRequest{testRef(pnr), true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var fee, price int64
-	if err := n.Pool.QueryRow(ctx, `SELECT cancel_fee, price FROM FlightFares WHERE flight_id=$1 AND class='economy'`, flightID).Scan(&fee, &price); err != nil {
-		t.Fatal(err)
-	}
-	want := max(price-fee, 0)
-	if quote["refundAmount"] != want {
-		t.Fatalf("hoan %v, muon %d", quote["refundAmount"], want)
-	}
-	// Nhieu yeu cau huy dong thoi: chi hoan tien mot lan.
-	var wg sync.WaitGroup
-	for i := 0; i < 6; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if b, err := n.CancelBooking(ctx, bookingCancelRequest{testRef(pnr), false}); err != nil || b["status"] != "cancelled" {
-				t.Errorf("huy: %v %v", b, err)
-			}
-		}()
-	}
-	wg.Wait()
-	var refunds int
-	var seatStatus string
-	if err := n.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM Payments p JOIN Bookings b USING(booking_id) WHERE b.pnr=$1 AND p.status='refunded' AND p.amount=$2),
-		(SELECT status::text FROM Seats WHERE flight_id=$3 AND seat_code=$4)`, pnr, want, flightID, seat).Scan(&refunds, &seatStatus); err != nil || refunds != 1 || seatStatus != "available" {
-		t.Fatalf("refunds=%d seat=%s %v", refunds, seatStatus, err)
-	}
-	// Ghe ban lai duoc.
-	if _, err := n.CreateBooking(ctx, 0, oneAdult(flightID, seat)); err != nil {
-		t.Fatalf("dat lai ghe vua huy: %v", err)
-	}
-}
-
-func TestCancelledFlightBlocksPaymentAndWaivesFee(t *testing.T) {
-	n := testStore(t)
-	ctx := context.Background()
-	_, flightID, _, pnr := paidBooking(t, n, false)
-	var other string
-	if err := n.Pool.QueryRow(ctx, `SELECT seat_code FROM Seats WHERE flight_id=$1 AND class='economy' AND status='available' LIMIT 1`, flightID).Scan(&other); err != nil {
-		t.Fatal(err)
-	}
-	pending, err := n.CreateBooking(ctx, 0, oneAdult(flightID, other))
-	if err != nil {
-		t.Fatal(err)
-	}
-	number, admin := flightNumber(t, n, flightID), adminID(t, n)
-	if _, err := n.DisruptFlight(ctx, admin, disruptRequest{FlightNumber: number, Action: "cancel"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := n.DisruptFlight(ctx, admin, disruptRequest{FlightNumber: number, Action: "delay", DelayMinutes: 10}); statusOf(err) != bridge.StatusConflict {
-		t.Fatalf("chuyen da huy: %v", err)
-	}
-	if _, err := n.Pay(ctx, testPayment(pending["pnr"].(string))); err == nil || err.Error() != "FLIGHT_CLOSED" {
-		t.Fatalf("khong duoc thu tien chuyen da huy: %v", err)
-	}
-	q, err := n.CancelBooking(ctx, bookingCancelRequest{testRef(pnr), true})
-	if err != nil || fmt.Sprint(q["cancelFee"]) != "0" {
-		t.Fatalf("hang huy chuyen thi mien phi: %v %v", q, err)
 	}
 }
 
@@ -257,7 +120,9 @@ func TestAdvanceFlightStatuses(t *testing.T) {
 	if err := n.AdvanceFlightStatuses(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := n.CancelBooking(ctx, bookingCancelRequest{testRef(pnr), true}); err == nil || err.Error() != "FLIGHT_DEPARTED" {
-		t.Fatalf("da cat canh thi khong huy duoc: %v", err)
+	// Cat canh: doi trang thai nhung khong tao them thong bao.
+	if err := n.Pool.QueryRow(ctx, `SELECT status::text, (SELECT count(*) FROM Notifications x JOIN Bookings b USING(booking_id)
+		WHERE b.pnr=$2 AND x.user_id=$3 AND x.type='STATUS_CHANGED') FROM Flights WHERE flight_id=$1`, flightID, pnr, uid).Scan(&status, &count); err != nil || status != "Takeoff" || count != 1 {
+		t.Fatalf("status=%s count=%d %v", status, count, err)
 	}
 }

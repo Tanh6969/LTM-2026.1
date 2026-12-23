@@ -81,10 +81,6 @@ void app_set_inline_error(GtkWidget *label, const char *message) {
  */
 void app_set_logged_in(App *app, gboolean logged_in, const char *display_name) {
     app->logged_in = logged_in;
-    /* Đăng xuất thì luôn bỏ cờ admin; khi đăng nhập, cờ này do auth_page gán riêng
-     * theo dữ liệu server trả về nên ở đây không bật lên. */
-    if (!logged_in) app->is_admin = FALSE;
-
     /* Chưa đăng nhập: hiện "Đăng nhập"/"Đăng ký". Đã đăng nhập: hiện lời chào + "Đăng xuất". */
     gtk_widget_set_visible(app->header_login, !logged_in);
     gtk_widget_set_visible(app->header_signup, !logged_in);
@@ -178,8 +174,8 @@ void app_handle_push(App *app, guint16 type, const char *body) {
          * booking_flow tự so flightId, chuyến khác thì bỏ qua. */
         booking_on_seat_map_changed(app, json_str(obj, "flightId"));
     } else if (type == PUSH_FLIGHT_NOTICE) {
-        /* Admin báo trễ/đổi giờ/hủy chuyến mà người dùng có vé: thêm vào hộp thông báo
-         * và tăng số đếm chưa đọc trên menu. */
+        /* Thanh toán thành công hoặc chuyến của người dùng sắp khởi hành: hiện toast,
+         * tải lại hộp thông báo và số đếm chưa đọc trên menu. */
         notify_on_push(app, json_str(obj, "title"), json_str(obj, "message"));
     } else if (type == LOCAL_SESSION_RESUMED) {
         /* App mở lúc server tắt thì giao diện chưa kịp ở trạng thái đăng nhập: lấy lại tên

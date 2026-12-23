@@ -138,7 +138,7 @@ static void booking_status(const char *status, const char **text, const char **c
     else { *text = "Đã hủy"; *css = "chip-muted"; }
 }
 
-/* Dòng cảnh báo khi chuyến không còn đúng lịch (trễ, hủy, đang bay...). */
+/* Dòng trạng thái chuyến (đang lên máy bay, đã cất cánh, đã hạ cánh). */
 static void append_flight_status(GtkWidget *card, JsonObject *flight) {
     const char *text = fmt_flight_status(json_str(flight, "status"));
     if (!*text) return;  /* Chuyến bình thường: fmt_flight_status trả "" nên không thêm gì. */
@@ -150,12 +150,11 @@ static void append_flight_status(GtkWidget *card, JsonObject *flight) {
 }
 
 /*
- * Thẻ tóm tắt một đơn cho trang "Vé của tôi" / tra cứu:
+ * Thẻ tóm tắt một đơn cho trang "Vé của tôi":
  *   [PNR] [chip trạng thái] ............ [tổng tiền]
- *   tuyến · ngày giờ · hãng số hiệu   (+ cảnh báo trễ/hủy nếu có)
+ *   tuyến · ngày giờ · hãng số hiệu   (+ trạng thái chuyến nếu đang lên máy bay/bay)
  *   chiều về (nếu khứ hồi)
  *   đã thanh toán: các thẻ lên máy bay; chưa: chỉ liệt kê tên hành khách
- *   dòng hoàn tiền (nếu đơn đã hủy có hoàn tiền)
  */
 GtkWidget *ticket_view_booking(JsonObject *booking) {
     JsonObject *f = json_obj(booking, "flight");
@@ -210,14 +209,5 @@ GtkWidget *ticket_view_booking(JsonObject *booking) {
         g_string_free(names, TRUE);
     }
 
-    /* Đơn đã hủy qua MSG_BOOKING_CANCEL có object "refund": {amount, fee}. */
-    JsonObject *refund = json_obj(booking, "refund");
-    if (refund) {
-        char *amount = fmt_money(json_int(refund, "amount"));
-        char *fee = fmt_money(json_int(refund, "fee"));
-        char *text_refund = g_strdup_printf("Đã hoàn %s (phí hủy %s, hoàn tiền mô phỏng).", amount, fee);
-        gtk_box_append(GTK_BOX(card), ui_label(text_refund, "form-success"));
-        g_free(text_refund); g_free(fee); g_free(amount);
-    }
     return card;
 }

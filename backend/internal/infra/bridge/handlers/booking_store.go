@@ -473,10 +473,6 @@ func (n *NativeStore) Pay(ctx context.Context, q paymentRequest) (map[string]any
 	}
 	defer tx.Rollback(ctx)
 
-	flightCancelled, err := lockBookingFlights(ctx, tx, q.PNR)
-	if err != nil {
-		return nil, err
-	}
 	id, flightID, status, expired, err := lockBooking(ctx, tx, q.PNR, q.Email)
 	if err != nil {
 		return nil, err
@@ -502,10 +498,6 @@ func (n *NativeStore) Pay(ctx context.Context, q paymentRequest) (map[string]any
 		}
 		n.seatMapChanged(flights...)
 		return nil, conflict("BOOKING_EXPIRED")
-	}
-
-	if flightCancelled {
-		return nil, conflict("FLIGHT_CLOSED") // admin huy chuyen trong luc khach dang giu ghe
 	}
 
 	var amount int64
@@ -538,14 +530,19 @@ func (n *NativeStore) Pay(ctx context.Context, q paymentRequest) (map[string]any
 		WHERE held_by_booking = $1 AND status = 'held'`, id); err != nil {
 		return nil, err
 	}
+	// Thong bao "thanh toan thanh cong": ghi DB trong transaction, commit xong moi PUSH.
+	// Khach vang lai (userID nil) khong co hop thong bao, chi nhan email/SMS ve.
+	var notices []notice
 	if userID != nil {
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO Notifications (user_id, booking_id, flight_id, type, title, message)
-			VALUES ($1, $2, $3, 'BOOKING_CONFIRMED', 'Đặt vé thành công ' || $4::text,
-			        'Đơn ' || $4::text || ' đã được thanh toán. Chúc bạn có chuyến bay vui vẻ!')`,
-			*userID, id, flightID, q.PNR); err != nil {
+		x := notice{UserID: userID, PNR: q.PNR, FlightID: flightID, Type: "BOOKING_CONFIRMED",
+			Title:   "Thanh toán thành công " + q.PNR,
+			Message: "Đơn " + q.PNR + " đã được thanh toán. Chúc bạn có chuyến bay vui vẻ!"}
+		if err := tx.QueryRow(ctx, `INSERT INTO Notifications (user_id, booking_id, flight_id, type, title, message)
+			VALUES ($1, $2, $3, 'BOOKING_CONFIRMED', $4, $5) RETURNING notification_id, created_at`,
+			*userID, id, flightID, x.Title, x.Message).Scan(&x.ID, &x.CreatedAt); err != nil {
 			return nil, err
 		}
+		notices = append(notices, x)
 	}
 	if err := enqueueTicketNotices(ctx, tx, id, false); err != nil {
 		return nil, err
@@ -562,6 +559,7 @@ func (n *NativeStore) Pay(ctx context.Context, q paymentRequest) (map[string]any
 	} else {
 		n.seatMapChanged(flightID)
 	}
+	n.pushNotices(notices)
 	return summary, nil
 }
 

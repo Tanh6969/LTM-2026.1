@@ -194,7 +194,7 @@ func (s *Server) snapshotBridges() []*bridgeConn {
 }
 
 // PushToUser đẩy một tin tới MỌI kết nối đang đăng nhập bằng userID (một người có thể mở nhiều app).
-// Dùng cho FLIGHT_NOTICE: admin báo trễ/hủy chuyến thì chỉ khách có vé chuyến đó nhận.
+// Dùng cho FLIGHT_NOTICE: thanh toán xong / chuyến sắp bay thì chỉ chủ đơn nhận.
 //
 // Tham số:
 //

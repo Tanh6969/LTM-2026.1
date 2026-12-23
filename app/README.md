@@ -2,7 +2,7 @@
 
 Ứng dụng desktop C gọi C gateway ở cổng `9000` bằng protocol công khai 32 byte. Mọi dữ liệu (sân bay, chuyến bay, sơ đồ ghế, đơn, thanh toán) lấy từ server thật; client không tự sinh dữ liệu.
 
-Chức năng hiện có: đăng ký/đăng nhập/nối lại phiên, tìm kiếm + lọc + so sánh chuyến, **đặt vé 5 bước** (chuyến bay → hành khách → chọn ghế → thanh toán mô phỏng → hoàn tất), **Vé của tôi** (tra cứu PNR, hủy đơn), **Thông báo** chuyến bay (admin báo sự cố tại đây), hồ sơ cá nhân. Luồng đặt vé mô tả ở [docs/LUONG-DAT-VE.md](../docs/LUONG-DAT-VE.md).
+Chức năng hiện có: đăng ký/đăng nhập/nối lại phiên, tìm kiếm + lọc + so sánh chuyến, **đặt vé 5 bước** (chuyến bay → hành khách → chọn ghế → thanh toán mô phỏng → hoàn tất), **Vé của tôi** (đơn của tài khoản, gửi lại/tải vé PDF), **Thông báo** (thanh toán thành công, chuyến sắp khởi hành), hồ sơ cá nhân. Luồng đặt vé mô tả ở [docs/LUONG-DAT-VE.md](../docs/LUONG-DAT-VE.md).
 
 ## Build trên Windows
 

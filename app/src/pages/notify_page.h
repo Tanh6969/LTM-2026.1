@@ -1,7 +1,7 @@
 /**
  * @file notify_page.h
- * @brief Trang "Thông báo": hộp thông báo chuyến bay của tài khoản, thẻ nổi (toast) khi có tin
- *        push, và form báo sự cố chuyến bay (chỉ hiện với tài khoản admin).
+ * @brief Trang "Thông báo": hộp thông báo của tài khoản (thanh toán thành công, chuyến sắp
+ *        khởi hành...) và thẻ nổi (toast) khi có tin push.
  */
 #ifndef LTM_NOTIFY_PAGE_H
 #define LTM_NOTIFY_PAGE_H

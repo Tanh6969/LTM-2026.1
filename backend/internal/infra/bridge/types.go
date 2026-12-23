@@ -50,21 +50,16 @@ const (
 	MsgPaymentPay MsgType = 0x0401
 
 	// Quản lý vé
-	MsgBookingLookup  MsgType = 0x0501 // tra cứu bằng PNR + email
 	MsgBookingHistory MsgType = 0x0502
 	MsgTicketResend   MsgType = 0x0503
-	MsgBookingCancel  MsgType = 0x0504 // hủy đơn đã thanh toán, hoàn tiền mô phỏng
 
 	// Push (server -> client, Kind = PUSH, không có req_id)
 	MsgSeatMapChanged MsgType = 0x0601 // ghế của một chuyến vừa đổi, gửi tới mọi client (Broadcast)
-	MsgFlightNotice   MsgType = 0x0602 // thông báo chuyến bay, chỉ gửi tới người liên quan (PushToUser)
+	MsgFlightNotice   MsgType = 0x0602 // thông báo (thanh toán xong, chuyến sắp bay), chỉ gửi tới chủ đơn (PushToUser)
 
 	// Hộp thông báo (request thường, cần đăng nhập)
 	MsgNotifyList     MsgType = 0x0603
 	MsgNotifyMarkRead MsgType = 0x0604
-
-	// Quản trị
-	MsgAdminFlightDisrupt MsgType = 0x0701 // báo trễ / hủy / đổi giờ bay
 
 	// Nội bộ: Go gửi cho netcore/bin/mail_server. Không đăng ký trong router nên client gọi sẽ nhận 501.
 	MsgMailSend MsgType = 0x0901
@@ -93,14 +88,10 @@ var msgNames = map[MsgType]string{
 	MsgBookingHistory: "BOOKING_HISTORY",
 	MsgTicketResend:   "TICKET_RESEND",
 	MsgSeatMapChanged: "SEAT_MAP_CHANGED",
-	MsgBookingLookup:  "BOOKING_LOOKUP",
-	MsgBookingCancel:  "BOOKING_CANCEL",
 	MsgFlightNotice:   "FLIGHT_NOTICE",
 	MsgNotifyList:     "NOTIFY_LIST",
 	MsgNotifyMarkRead: "NOTIFY_MARK_READ",
-
-	MsgAdminFlightDisrupt: "ADMIN_FLIGHT_DISRUPT",
-	MsgMailSend:           "MAIL_SEND",
+	MsgMailSend:       "MAIL_SEND",
 }
 
 // String trả tên để đọc cho log; loại chưa biết in dạng 0xNNNN (vd client gửi mã lạ vẫn thấy được mã).

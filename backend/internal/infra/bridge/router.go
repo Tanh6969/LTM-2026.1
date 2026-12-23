@@ -105,7 +105,6 @@ func StatusOf(err error) (uint16, string) {
 	case errors.Is(err, adapters.ErrFlightNotFound),
 		errors.Is(err, adapters.ErrNoFlightsFound),
 		errors.Is(err, adapters.ErrCustomerNotFound),
-		errors.Is(err, adapters.ErrAdminNotFound),
 		errors.Is(err, adapters.ErrTicketNotFound),
 		errors.Is(err, adapters.ErrBookingNotFound),
 		errors.Is(err, adapters.ErrSeatNotFound),

@@ -42,7 +42,7 @@ Công cụ để tự chạy thử: [echo_server.c](../backend/netcore/src/trans
 | | [echo_server.c](../backend/netcore/src/transport/echo_server.c) | Bảng chống xử lý trùng theo `req_id` (cache vòng + mutex). Mẫu này **chưa** đưa vào gateway; thanh toán chống trùng ở Go bằng PNR |
 | | [lossy_proxy.c](../backend/netcore/tools/lossy_proxy.c) | Giả lập mất trả lời, hỏng byte (CRC bắt lỗi), trễ: dùng để demo |
 | | [server.go](../backend/internal/infra/bridge/server.go) | `RequestTimeout` (15 s → 504), `MaxInFlight` (giới hạn yêu cầu song song, tự dồn áp lực về TCP) |
-| **14. Quản lý vé** | [server.go](../backend/internal/infra/bridge/server.go), [router.go](../backend/internal/infra/bridge/router.go) | Tra cứu/hủy/gửi lại vé đi qua đường yêu cầu–phản hồi chung; `StatusOf` đổi lỗi thành mã 404/409 |
+| **14. Quản lý vé** | [server.go](../backend/internal/infra/bridge/server.go), [router.go](../backend/internal/infra/bridge/router.go) | Xem lịch sử/gửi lại vé đi qua đường yêu cầu–phản hồi chung; `StatusOf` đổi lỗi thành mã 404/409 |
 | **15. Nhận thông báo** | [server.go](../backend/internal/infra/bridge/server.go) | `PushToUser`: tìm mọi kết nối của một user (nhiều thiết bị), kiểm tra phiên còn hạn rồi đẩy `FLIGHT_NOTICE` |
 | | [session.go](../backend/internal/infra/bridge/session.go) | `Session.Push`, `Session.Kick` |
 | | [bridge_gateway.c](../backend/netcore/src/transport/bridge_gateway.c) | Nhánh `BRIDGE_PUSH`; PING → PONG do gateway tự trả |
@@ -97,7 +97,7 @@ Client thật không phải chương trình dòng lệnh như bài tập mà n�
 | | [request.c](../app/src/net/request.c) | `on_push` chạy trên worker thread, chỉ sao chép rồi chuyển qua `deliver_push` sang main thread |
 | | [app.c](../app/src/core/app.c) | `app_handle_push` nhánh `PUSH_SEAT_MAP_CHANGED` gọi `booking_on_seat_map_changed` để màn chọn ghế tải lại |
 | **12. Đặt vé và thanh toán** | [net_client.c](../app/src/net/net_client.c) | `next_id` (mỗi yêu cầu một `req_id` mới), `seq`. Nhãn `network_error` trong `net_client_request`: lỗi mạng thì đóng socket và báo lỗi, **không** tự gửi lại, vì gửi lại thanh toán có thể bị xử lý hai lần. Lần gửi sau tự nối lại |
-| **14. Quản lý vé** | [net_client.c](../app/src/net/net_client.c) | Tra cứu, hủy, gửi lại vé đều qua `net_client_request`. `NetReply.status` mang mã 404/409 của server |
+| **14. Quản lý vé** | [net_client.c](../app/src/net/net_client.c) | Xem lịch sử, gửi lại vé đều qua `net_client_request`. `NetReply.status` mang mã 404/409 của server |
 | **15. Nhận thông báo** | [net_client.c](../app/src/net/net_client.c) | `net_client_poll`: `select` với timeout 0 nên không chặn, đọc PUSH đang chờ, trả PONG nếu nhận PING, mất kết nối thì `disconnect_client` |
 | | [request.c](../app/src/net/request.c) | `worker_main` gọi `net_client_poll` mỗi 100 ms khi hàng đợi rảnh |
 | | [app.c](../app/src/core/app.c) | Nhánh `PUSH_FLIGHT_NOTICE` gọi `notify_on_push`. Nhánh `LOCAL_SESSION_RESUMED` gọi `notify_refresh` để tải thông báo bị lỡ lúc mất mạng |

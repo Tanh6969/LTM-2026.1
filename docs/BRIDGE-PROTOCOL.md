@@ -55,7 +55,7 @@ Chuỗi byte này có trong cả hai bộ test (Go: `TestEncodeDecodeRoundTrip`;
 |---:|---|---|---|
 | 1 | `REQUEST` | C → Go | Yêu cầu nghiệp vụ của một client. Có `type`, `conn_id`, `req_id`, payload JSON |
 | 2 | `RESPONSE` | Go → C | Phản hồi cho một `REQUEST`; giữ nguyên `type`, `conn_id`, `req_id`; `status` cho biết kết quả |
-| 3 | `PUSH` | Go → C | Tin đẩy chủ động (thông báo trễ chuyến...). `conn_id` = kết nối đích; **`conn_id = 0` = gửi cho mọi kết nối**. Không có `req_id` |
+| 3 | `PUSH` | Go → C | Tin đẩy chủ động (thanh toán thành công, chuyến sắp bay...). `conn_id` = kết nối đích; **`conn_id = 0` = gửi cho mọi kết nối**. Không có `req_id` |
 | 4 | `CONN_OPEN` | C → Go | Có client mới. Payload `{"remote":"1.2.3.4:5555","transport":"tcp"\|"ws"}` |
 | 5 | `CONN_CLOSE` | C → Go | Client đã ngắt; Go xoá phiên của `conn_id` đó |
 | 6 | `PING` | hai chiều | Kiểm tra đường nội bộ còn sống |
@@ -94,15 +94,12 @@ Nhóm mã theo byte cao: `0x00xx` hệ thống, `0x01xx` xác thực, `0x02xx` c
 | `0x0302` | `BOOKING_CREATE` | `{flightId,returnFlightId?,class,contact,passengers[]}`; mỗi hành khách có `seatCode` và `returnSeatCode` nếu đặt khứ hồi | Đơn `pending`, ghế hai chiều được giữ 10 phút; một mã vé 13 chữ số cho mỗi hành khách mỗi chiều; trùng ghế → 409 `SEAT_TAKEN:…` |
 | `0x0303` | `BOOKING_RELEASE` | `{pnr,email}` | Nhả ghế của đơn chưa thanh toán |
 | `0x0401` | `PAYMENT_PAY` | `{pnr,email,method,testCard\|wallet}` | Tóm tắt đơn `confirmed`; idempotent; thẻ bị từ chối → 402 |
-| `0x0501` | `BOOKING_LOOKUP` | `{pnr,email}` (không cần đăng nhập) | Tóm tắt đơn; sai cặp PNR/email → 404 `BOOKING_NOT_FOUND` |
 | `0x0502` | `BOOKING_HISTORY` | `{}` (cần đăng nhập) | `{data:[tóm tắt đơn]}` |
 | `0x0503` | `TICKET_RESEND` | `{pnr,email}` | Đơn `confirmed`: xếp hàng tạo lại HTML/PDF QR, gửi lại email và SMS mô phỏng; `{pnr,status:"queued",emailEnabled}` |
-| `0x0504` | `BOOKING_CANCEL` | `{pnr,email,preview?}` | `preview:true`: `{pnr,email,totalAmount,cancelFee,refundAmount}`, chưa hủy; không có `preview`: hủy cả đơn, trả tóm tắt đơn có `refund`; idempotent |
 | `0x0601` | `SEAT_MAP_CHANGED` (push) | — | `{event,flightId}` tới mọi client |
-| `0x0602` | `FLIGHT_NOTICE` (push) | — | `{notificationId,pnr,flightId,type,title,message,isRead,createdAt}`, chỉ tới các kết nối của khách có đơn liên quan |
+| `0x0602` | `FLIGHT_NOTICE` (push) | — | `{notificationId,pnr,flightId,type,title,message,isRead,createdAt}`, chỉ tới các kết nối của chủ đơn. `type`: `BOOKING_CONFIRMED` (thanh toán thành công) hoặc `STATUS_CHANGED` (chuyến sắp khởi hành, trước giờ bay 40 phút) |
 | `0x0603` | `NOTIFY_LIST` | `{}` (cần đăng nhập) | `{data:[50 thông báo mới nhất],unread}` |
 | `0x0604` | `NOTIFY_MARK_READ` | `{notificationId?}` (cần đăng nhập); bỏ trống = tất cả | `{unread}` |
-| `0x0701` | `ADMIN_FLIGHT_DISRUPT` | `{flightNumber,action:"delay"\|"reschedule"\|"cancel",delayMinutes?,newDeparture?,reason?}` (chỉ admin); `newDeparture` dạng `YYYY-MM-DD HH:MM` giờ Việt Nam | `{flightId,flightNumber,status,departureTime,arrivalTime,notified}` |
 
 Chi tiết payload, mã lỗi và cơ chế chống bán trùng ghế: [LUONG-DAT-VE.md](LUONG-DAT-VE.md). Cần áp dụng migration đến `000009_email_outbox`.
 

@@ -541,7 +541,7 @@ static GtkWidget *search_card(App *app) {
     gtk_widget_add_css_class(card, "search-card");
     gtk_widget_set_margin_top(card, 22);
 
-    /* "Quản lý đặt vé" mở trang tra cứu; "Làm thủ tục" chờ handler server. */
+    /* "Quản lý đặt vé" mở trang Vé của tôi; "Làm thủ tục" chờ handler server. */
     GtkWidget *tabs = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     gtk_widget_add_css_class(tabs, "search-tabs");
     gtk_box_append(GTK_BOX(tabs), search_tab(app, "plane", "MUA VÉ", TRUE, NULL));

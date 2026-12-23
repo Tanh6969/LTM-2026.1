@@ -49,7 +49,7 @@ psql "$DB_SOURCE" -f db/full_setup.sql
 | `000006_airports_compare` | Bảng `Airports`, hạng nhất, hành lý/phí đổi/hủy | Tìm kiếm, so sánh, đặt vé |
 | `000007_booking_flow` | Chỉ mục cho bộ nhả ghế hết hạn | Đặt vé |
 | `000008_ticket_outbox` | Mã vé 13 chữ số, TicketOutbox và SmsOutbox | Vé điện tử |
-| `000009_email_outbox` | Bảng `EmailOutbox` (hàng đợi gửi email) | Vé điện tử, hủy đơn (bắt buộc kể cả khi không bật email) |
+| `000009_email_outbox` | Bảng `EmailOutbox` (hàng đợi gửi email) | Vé điện tử (bắt buộc kể cả khi không bật email) |
 
 Dự án không dùng công cụ migrate nên không có bảng ghi lại migration đã chạy; script nhận biết qua bảng/chỉ mục mà mỗi migration tạo ra. **Không** chạy `full_setup.sql` rồi lại chạy migration trên cùng DB. Khi thêm migration mới (`000008_...`), nhớ: (1) thêm dòng `apply` vào `db/apply_migrations.sh`; (2) cập nhật `db/full_setup.sql`; (3) thêm dòng vào bảng trên.
 
@@ -145,8 +145,8 @@ Test: `make test-mail` (trong `backend/netcore`) chạy `mail_server` với SMTP
 3. **Chọn chuyến** → nhập hành khách → chọn ghế → **Giữ ghế & thanh toán** → chọn thẻ `•••• 4242` → **Thanh toán** → nhận mã đặt chỗ. Kịch bản lỗi và tranh ghế: [LUONG-DAT-VE.md](LUONG-DAT-VE.md) mục 5.
 4. Đăng nhập `john.doe@example.com` / `123456` → **Vé của tôi**: thấy đơn mẫu `AB23CD` và các đơn vừa đặt.
 
-5. **Vé của tôi** (hoặc tab **Quản lý đặt vé** ở trang chủ): tra cứu đơn bằng mã đặt chỗ + email, kể cả khi chưa đăng nhập; đơn đã thanh toán có nút **Hủy đơn**.
-6. Đăng nhập `admin@qairlines.vn` / `123456` → **Thông báo** → báo trễ/đổi giờ/hủy một chuyến; app của khách có vé chuyến đó hiện thông báo ngay. Kịch bản đầy đủ: [LUONG-DAT-VE.md](LUONG-DAT-VE.md) mục 7.
+5. **Vé của tôi** (hoặc tab **Quản lý đặt vé** ở trang chủ): chỉ hiện đơn của tài khoản đang đăng nhập; đơn đã thanh toán có nút **Gửi lại vé** và **Tải vé (PDF)**.
+6. Thanh toán xong (khi đã đăng nhập) app hiện thẻ nổi "Thanh toán thành công"; gần giờ bay có thông báo "sắp khởi hành". Xem **Thông báo**. Chi tiết: [LUONG-DAT-VE.md](LUONG-DAT-VE.md) mục 7.
 
 Đặt khứ hồi: bấm **Khứ hồi** ở form tìm kiếm, xem [LUONG-DAT-VE.md](LUONG-DAT-VE.md) mục 1.
 
@@ -158,7 +158,7 @@ Sau khi cập nhật code, chạy `./db/apply_migrations.sh` trên database hi�
 
 Sau `PAYMENT_PAY` thành công, worker Go tạo HTML (cột `TicketOutbox.html_content`) và PDF có QR cho từng mã vé (cột `pdf_path`, mặc định thư mục `backend/tickets/`). Vé được gửi tới email liên hệ nếu đã bật ở mục 2.1. Worker cũng ghi SMS mô phỏng vào log và `SmsOutbox`. Nếu tạo vé hoặc ghi SMS lỗi, mỗi tác vụ thử lại sau 5 giây, tối đa 3 lần rồi thành `failed`.
 
-`TICKET_RESEND` với `{pnr,email}` chỉ cho đơn `confirmed`, tạo tác vụ TicketOutbox và SmsOutbox mới từ các mã vé đã có; không thanh toán hoặc cấp mã lại. Mỗi đơn được gửi lại tối đa một lần mỗi phút. Trong app, vào **Vé của tôi → Gửi lại vé**; khách chưa đăng nhập tra cứu đơn bằng PNR và email trước, nút nằm dưới thẻ đơn. Có thể đặt `TICKET_OUTPUT_DIR` trước khi chạy Go server để đổi thư mục PDF; đặt `SMS_DEMO_FAIL=1` để thử nhánh SMS lỗi. Nút **Tải vé (PDF)** hiện có trên app vẫn xuất ảnh của giao diện; PDF có QR do server tạo được xem qua `TicketOutbox.pdf_path`.
+`TICKET_RESEND` với `{pnr,email}` chỉ cho đơn `confirmed`, tạo tác vụ TicketOutbox và SmsOutbox mới từ các mã vé đã có; không thanh toán hoặc cấp mã lại. Mỗi đơn được gửi lại tối đa một lần mỗi phút. Trong app, vào **Vé của tôi → Gửi lại vé**. Có thể đặt `TICKET_OUTPUT_DIR` trước khi chạy Go server để đổi thư mục PDF; đặt `SMS_DEMO_FAIL=1` để thử nhánh SMS lỗi. Nút **Tải vé (PDF)** hiện có trên app vẫn xuất ảnh của giao diện; PDF có QR do server tạo được xem qua `TicketOutbox.pdf_path`.
 
 ```sh
 psql "$DB_SOURCE" -c 'SELECT outbox_id,status,attempts,pdf_path FROM TicketOutbox ORDER BY outbox_id DESC LIMIT 5;'

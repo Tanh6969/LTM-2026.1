@@ -47,7 +47,6 @@ typedef struct App {
     /* ---- Phiên đăng nhập ---- */
     char     *session_id; /**< 64 ký tự hex, lưu trong thư mục cấu hình người dùng */
     gboolean  logged_in;
-    gboolean  is_admin;   /**< chỉ để ẩn/hiện giao diện; quyền thật do server kiểm tra */
 
     /* ---- Form tìm chuyến ở trang chủ (luồng đặt vé đọc số khách và hạng ghế) ---- */
     GtkWidget *from, *to, *date, *return_date;

@@ -143,7 +143,7 @@ func main() {
 		log.Println("MAILER_ADDRESS trong: khong gui email ve")
 	}
 
-	// Trạng thái chuyến bay (Boarding/Takeoff/Landed) tự đổi theo giờ, kèm thông báo cho khách.
+	// Trạng thái chuyến bay (Boarding/Takeoff/Landed) tự đổi theo giờ; chỉ lúc sang Boarding mới báo khách "sắp khởi hành".
 	// Chạy một lần ngay khi khởi động rồi mới chờ nhịp, để server vừa bật đã có trạng thái đúng.
 	go func() {
 		ticker := time.NewTicker(time.Minute)

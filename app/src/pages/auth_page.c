@@ -48,8 +48,6 @@ static void apply_login(App *app, const NetReply *reply) {
     /* Chỉ lưu khi phản hồi có sessionId, để phản hồi thiếu trường không xóa mất phiên đang dùng. */
     const char *session = json_str(obj, "sessionId");
     if (*session) app_save_session(app, session);
-    /* Cờ admin chỉ để hiện thêm công cụ quản trị; server vẫn kiểm tra quyền thật. */
-    app->is_admin = g_strcmp0(json_str(user, "role"), "admin") == 0;
     app_set_logged_in(app, TRUE, json_str(user, "name"));
     if (parser) g_object_unref(parser);
 }
