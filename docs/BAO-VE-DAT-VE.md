@@ -2,11 +2,11 @@
 
 > Tài liệu ôn tập trước buổi bảo vệ. Mọi đường dẫn đều có số dòng để mở code ngay khi bị hỏi.
 > Tài liệu tham chiếu đầy đủ (bảng message, mã lỗi): [LUONG-DAT-VE.md](LUONG-DAT-VE.md).
-> Cập nhật 22/12/2026, khớp với code hiện tại.
+> Cập nhật 23/12/2026, khớp với code hiện tại.
 
 ## 0. Phạm vi phụ trách
 
-Theo [KE-HOACH-GTK4-C.md](KE-HOACH-GTK4-C.md) mục 7 và [PHAN-CONG-NHOM-7.md](PHAN-CONG-NHOM-7.md) mục 3:
+Theo bảng phân công ở [README](../README.md):
 
 | Việc | Ở đâu trong code |
 |---|---|

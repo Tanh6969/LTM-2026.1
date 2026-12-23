@@ -1,6 +1,6 @@
 # Cơ chế mạng của dự án (bản hiện tại)
 
-> Tóm tắt **code đang chạy** (không phải bản đề xuất như [KIEN-TRUC-MANG-C-GO.md](KIEN-TRUC-MANG-C-GO.md)). Dùng để nắm hệ thống trước khi làm tiếp và để trả lời câu hỏi bảo vệ. Các khái niệm được đối chiếu với bài giảng Lec03–Lec06.
+> Tóm tắt **code đang chạy**. Dùng để nắm hệ thống trước khi làm tiếp và để trả lời câu hỏi bảo vệ. Các khái niệm được đối chiếu với bài giảng Lec03–Lec06.
 
 ---
 
@@ -171,34 +171,24 @@ Go còn có `PushToUser(userID, ...)` để gửi cho mọi `conn_id` mà user �
 
 ---
 
-## 7. Log: hiện trạng và việc cần làm
+## 7. Log
 
-**Đã có, phía Go** ([logger.go](../backend/internal/infra/bridge/logger.go), bật trong `cmd/server/main.go`, đường dẫn `BridgeLogPath`):
-- Mỗi khung IN/OUT trên đường bridge được ghi 1 dòng: conn, user, kind, type, req_id, status, size, thời gian xử lý. Có thêm dòng SYS.
-- Ghi có `sync.Mutex`.
-- Ở môi trường `development` thì ghi cả payload, đã che dữ liệu nhạy cảm.
+Có log ở cả hai tầng; so khớp hai bên theo `conn_id` + `req_id`.
 
-**Chưa có, phía gateway C.** Hiện gateway chỉ có `perror`/`fprintf(stderr)`. Gateway nên ghi những gì **Go không thấy được**:
+**Gateway C** ([log.c](../backend/netcore/src/log/log.c), [log.h](../backend/netcore/include/log.h)): ghi những gì Go không thấy được.
 
 | Sự kiện | Nội dung |
 |---|---|
-| `CONNECT` | `conn_id`, **IP:port thật**. Phải sửa thành `accept(listener, (struct sockaddr*)&peer, &len)` rồi dùng `inet_ntop` + `ntohs`, và gửi luôn IP thật trong `CONN_OPEN` |
-| `DISCONNECT` | lý do: client đóng (`recv` = 0), lỗi socket, timeout, `KICK`, gửi 2 request cùng lúc, Go không phản hồi; thêm thời gian sống và số khung vào/ra |
-| `BAD_FRAME` | sai magic/version/length/**CRC**. Chỉ tầng C mới phát hiện được |
-| `BRIDGE_DOWN` | không kết nối được Go (đã trả 503 cho client) |
-| `IN`/`OUT`/`PUSH` | chỉ header: `msg_id`, `req_id`, `len`, `status`, độ trễ. **Không** ghi payload, vì Go đã ghi và gateway không nên hiểu JSON |
+| `CONNECT` | `conn_id`, IP:port thật của client (`inet_ntop` + `ntohs`), số kết nối đang mở |
+| `DISCONNECT` | lý do đóng, thời gian sống, số khung vào/ra/push |
+| `BAD_FRAME` | sai magic/version/length hoặc sai CRC, chỉ tầng C mới phát hiện được |
+| `BRIDGE_DOWN` | không kết nối được Go (trả 503 cho client) |
+| `IN` / `OUT` / `PUSH` | chỉ header: type, `req_id`, `seq`, kích thước, độ trễ. **Không** ghi payload |
 
-Thiết kế đề xuất:
-- Thêm module `netcore/src/log/log.c` + `include/log.h`.
-- Ghi vào **một file chung** cho mọi luồng, dùng `static pthread_mutex_t log_mu`. Mục đích là giải thích được tài nguyên dùng chung và vùng găng theo Lec05. Dòng log được format vào buffer cục bộ **trước khi** lấy khóa; trong khóa chỉ `fputs` + `fflush`.
-- Mỗi dòng bắt đầu bằng thời gian đến mili-giây và `c#<conn_id>`, để so khớp được với log Go theo `conn_id` + `req_id`.
-- Mức log lấy từ biến môi trường `LOG_LEVEL`.
-- Xoay file: vượt ~5 MB thì `rename` sang `.1` (làm trong vùng khóa).
+- Một file chung cho mọi luồng, khóa bằng `static pthread_mutex_t log_mu` (vùng găng, Lec05). Dòng log được định dạng vào bộ đệm trên stack **trước khi** lấy khóa; trong khóa chỉ ghi file và `fflush`.
+- Cấu hình bằng biến môi trường: `LOG_FILE`, `LOG_LEVEL`, `LOG_MAX_BYTES` (mặc định 5 MB, vượt thì đổi tên sang `.1`), `LOG_CONSOLE`.
 
-Nên làm cùng lúc, vì đều sửa trong `bridge_gateway.c`:
-- **Giới hạn số client** (`MAX_CLIENTS`, biến đếm `atomic`). Vượt ngưỡng thì trả 503 và ghi `REJECT`.
-- **Idle timeout**: đổi `select(..., NULL)` thành `struct timeval` (ví dụ 300 s). Hết giờ thì đóng kết nối và ghi `reason=idle`.
-- Tách code gateway ra nhiều dòng cho dễ đọc. Hiện nhiều câu lệnh đang dồn trên một dòng.
+**Go** ([logger.go](../backend/internal/infra/bridge/logger.go), đường dẫn `BridgeLogPath`): mỗi khung IN/OUT trên đường bridge một dòng (conn, user, kind, type, req_id, status, size, thời gian xử lý), ghi có `sync.Mutex`. Ở môi trường `development` ghi cả payload, đã che mật khẩu.
 
 ---
 
@@ -206,12 +196,11 @@ Nên làm cùng lúc, vì đều sửa trong `bridge_gateway.c`:
 
 | Hạn chế | Hệ quả | Hướng xử lý |
 |---|---|---|
-| `select` trong gateway không có timeout | Client treo mà không đóng thì luồng sống mãi | Idle timeout (mục 7) |
-| Không giới hạn số client | Nhiều kết nối → nhiều luồng và nhiều kết nối bridge | `MAX_CLIENTS` |
+| `select` trong gateway không có timeout | Client treo mà không đóng thì luồng sống mãi | Thêm idle timeout (`struct timeval` cho `select`) |
+| Không giới hạn số client | Nhiều kết nối → nhiều luồng và nhiều kết nối bridge | Thêm `MAX_CLIENTS`, vượt thì trả 503 |
 | 1 kết nối bridge cho mỗi client | Tốn socket phía Go | Chấp nhận được với quy mô đồ án |
 | Mỗi client 1 yêu cầu đang chờ | Không gửi song song được | App vốn gửi tuần tự nên không ảnh hưởng |
 | `seq`/`ack`/`RETRANS` chưa dùng | Không có gửi lại ở tầng giao thức | Thay bằng cơ chế kết nối lại + RESUME |
-| `CONN_OPEN` chưa có IP thật | Log Go không biết IP client | Sửa `accept` (mục 7) |
 | Push trong app chỉ đọc khi worker rảnh | Trễ tối đa ~100 ms, hoặc trễ đến khi xong yêu cầu đang chạy | Chấp nhận được |
 
 ---

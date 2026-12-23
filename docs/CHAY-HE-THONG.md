@@ -177,4 +177,4 @@ psql "$DB_SOURCE" -c 'SELECT sms_id,status,attempts,message FROM SmsOutbox ORDER
 | Thêm message | Xem [BRIDGE-PROTOCOL.md](BRIDGE-PROTOCOL.md) mục 4 |
 | Thêm migration | Mục 1.2 ở trên |
 
-Thư mục `web/` (React cũ) không được app hay backend dùng; đổi/xóa không ảnh hưởng khi chạy.
+Thư mục `web/` là dự án web QAirline gốc (React), giữ lại để tham khảo; app và backend không dùng tới.

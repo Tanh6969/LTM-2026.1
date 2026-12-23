@@ -1,6 +1,6 @@
 # Giao thức bridge: netcore (C) ⇄ server nghiệp vụ (Go)
 
-> Đặc tả **đường nội bộ** giữa `netcore` (tầng mạng bằng C) và `backend` (Go). Đây **không phải** giao thức client ↔ netcore (header 24 byte có CRC/seq/ack ở [KIEN-TRUC-MANG-C-GO.md](KIEN-TRUC-MANG-C-GO.md) mục 3 — sẽ có `PROTOCOL.md` riêng). Đường nội bộ chạy trên máy cục bộ, tin cậy, nên không cần CRC/ack/retry: netcore đã lo các việc đó với client rồi mới chuyển yêu cầu sang đây.
+> Đặc tả **đường nội bộ** giữa `netcore` (tầng mạng bằng C) và `backend` (Go). Đây **không phải** giao thức app ↔ gateway (khung 32 byte có CRC, xem [CO-CHE-MANG.md](CO-CHE-MANG.md) mục 5.1). Đường nội bộ chạy trên máy cục bộ, tin cậy, nên không cần CRC/ack/retry: netcore đã lo các việc đó với client rồi mới chuyển yêu cầu sang đây.
 
 Mã nguồn tương ứng:
 

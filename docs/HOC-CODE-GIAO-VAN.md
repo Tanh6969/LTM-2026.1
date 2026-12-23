@@ -2,7 +2,7 @@
 
 Chỉ gồm **tầng giao vận phía backend**: C `netcore` (gateway, khung tin, log, SMTP) và gói Go `internal/infra/bridge` (nhận khung, phiên, push). Không gồm nghiệp vụ trong `handlers/` (SQL, tính giá, khóa ghế...). Phía client chỉ lấy phần mạng của app GTK (thư mục `app/src/net`), xem mục 4.
 
-Chức năng lấy theo bảng thông tin nhóm 7. Bỏ qua mục 7, 8, 9 (admin, chưa có người) và mục 16 (giao diện).
+Chức năng lấy theo bảng thông tin nhóm 7 (xem [README](../README.md)). Bỏ qua mục 7, 8, 9 (admin, nhóm không làm) và mục 16 (giao diện).
 
 Đường đi của một yêu cầu, cần nắm trước khi đọc:
 
