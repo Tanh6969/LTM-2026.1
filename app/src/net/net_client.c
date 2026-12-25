@@ -45,6 +45,7 @@ typedef SOCKET socket_t;
 /* Linux/macOS: socket POSIX, socket là một số nguyên (file descriptor). */
 #include <errno.h>                /* errno. */
 #include <sys/socket.h>           /* socket(), connect(), send(), recv(), setsockopt(). */
+#include <arpa/inet.h>            /* htons(), htonl(), ntohs(), ntohl(). */
 #include <netdb.h>                /* getaddrinfo(), freeaddrinfo(), struct addrinfo. */
 #include <sys/time.h>             /* struct timeval cho SO_RCVTIMEO và select(). */
 #include <unistd.h>               /* close(). */
@@ -95,34 +96,36 @@ static char *copy_text(const char *s) {
 /* ========================================================================= */
 
 /*
- * Các hàm putN ghi số nguyên N bit vào bộ đệm @p p theo big-endian (byte cao trước),
- * getN đọc ngược lại. Tự dịch bit thay vì dùng htons/htonl để:
- *   - có cả bản 64 bit (req_id) mà htonl không có;
- *   - ghi thẳng vào vị trí lẻ trong header (offset 6, 20...) không lo căn lề bộ nhớ.
+ * Giống bài 8 (net.c): đổi sang thứ tự byte mạng bằng htons/htonl rồi memcpy vào
+ * header; khi đọc thì memcpy ra rồi ntohs/ntohl. Dùng memcpy (không ép kiểu con trỏ)
+ * vì các trường nằm ở vị trí lẻ trong header (offset 6, 20...).
  */
 static void put16(unsigned char *p, uint16_t v) {
-    p[0] = (unsigned char)(v >> 8);
-    p[1] = (unsigned char)v;
+    uint16_t n = htons(v);   /* máy -> mạng (big-endian) */
+    memcpy(p, &n, 2);
 }
 
 static void put32(unsigned char *p, uint32_t v) {
-    p[0] = (unsigned char)(v >> 24);
-    p[1] = (unsigned char)(v >> 16);
-    p[2] = (unsigned char)(v >> 8);
-    p[3] = (unsigned char)v;
+    uint32_t n = htonl(v);
+    memcpy(p, &n, 4);
 }
 
+/* req_id 64 bit: không có htonll chuẩn nên ghi 32 bit cao trước, 32 bit thấp sau. */
 static void put64(unsigned char *p, uint64_t v) {
     put32(p, (uint32_t)(v >> 32));
     put32(p + 4, (uint32_t)v);
 }
 
 static uint16_t get16(const unsigned char *p) {
-    return (uint16_t)(((uint16_t)p[0] << 8) | p[1]);
+    uint16_t n;
+    memcpy(&n, p, 2);
+    return ntohs(n);         /* mạng -> máy */
 }
 
 static uint32_t get32(const unsigned char *p) {
-    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
+    uint32_t n;
+    memcpy(&n, p, 4);
+    return ntohl(n);
 }
 
 static uint64_t get64(const unsigned char *p) {
